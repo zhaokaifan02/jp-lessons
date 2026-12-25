@@ -31,11 +31,12 @@
   }
   function ask(msg) {
     nav.hidden = true;
-    app.innerHTML = `<form class="card" id="gate" style="max-width:420px;margin:12vh auto 0"><h2 style="margin-top:0"><label for="pw">输入密码</label></h2><input class="field" id="pw" type="password" autocomplete="current-password" required style="width:100%;box-sizing:border-box"><p><label><input type="checkbox" id="rem" checked> 在这台设备上记住</label></p><p class="sub" id="gm" role="alert"></p><button class="btn pri" id="gb">打开</button></form>`;
+    app.innerHTML = `<form class="card" id="gate" style="max-width:420px;margin:12vh auto 0"><h2 style="margin-top:0"><label for="pw">输入密码</label></h2><input class="field" id="pw" type="password" autocomplete="current-password" required style="width:100%;box-sizing:border-box" autocapitalize="off" autocorrect="off" spellcheck="false"><p><label><input type="checkbox" id="shw"> 显示密码</label><br><label><input type="checkbox" id="rem" checked> 在这台设备上记住</label></p><p class="sub" id="gm" role="alert"></p><button class="btn pri" id="gb">打开</button></form>`;
     const f = document.getElementById('gate'), m = document.getElementById('gm'), b = document.getElementById('gb'), p = document.getElementById('pw'); m.textContent = msg || ''; p.focus();
+    document.getElementById('shw').onchange = e => { p.type = e.target.checked ? 'text' : 'password'; };
     f.onsubmit = async e => {
       e.preventDefault(); b.disabled = true; m.textContent = '正在核对……'; const rem = document.getElementById('rem').checked;
-      try { key = await unwrap(p.value); } catch (x) { m.textContent = '密码不对，再试一次。'; b.disabled = false; p.select(); return; }
+      try { key = await unwrap(p.value).catch(x => { if (p.value === p.value.trim()) throw x; return unwrap(p.value.trim()); }); } catch (x) { m.textContent = '密码不对。勾上“显示密码”，检查大小写和多余的字符。'; b.disabled = false; p.select(); return; }
       if (rem) try { await db(s => s.put(key, 'key')); } catch (x) { }
       try { await enter(); } catch (x) { ask('数据没有载入，请检查网络后重试。'); }
     };
