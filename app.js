@@ -1,0 +1,275 @@
+'use strict';
+/* 词条字段：0词 1假名 2词性 3级别 4中文 5英文 6声调 7次数 8首见课 9例句行号 10例句所在课 11核心课 */
+const WA2 = { cache: {}, wait: {} };
+WA2.L = (n, d) => { WA2.cache[n] = d; };
+(() => {
+  const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const app = $('#app'), root = document.documentElement;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const ja = s => `<span lang="ja">${esc(s)}</span>`;
+  const DAYMS = 864e5, KAN = /[一-龯々〆ヶ]/;
+  /* ---------- 存储 ---------- */
+  const KEY = 'wa2-study';
+  let st = { v: 2, done: {}, step: {}, srs: {}, score: {}, set: { fu: 'on', theme: '', rate: 0.9, fs: 19 } };
+  /* 旧版 80 课时的进度换算成 160 课时：第 n 篇 → 上、下两课时；第 r 次复习 → 两次复习。复习本按词保存，不用换 */
+  const migrate = o => {
+    if (!o || o.v === 2) return o; const mv = m => { const r = {}; for (const [k, x] of Object.entries(m || {})) { const d = +k; if (d % 5 === 0) { r[d * 2 - 5] = x; r[d * 2] = x; } else { const n = d - Math.floor(d / 5); for (const q of [2 * n - 1, 2 * n]) r[q + Math.floor((q - 1) / 4)] = x && typeof x === 'object' ? { ...x } : x; } } return r; };
+    return { ...o, v: 2, done: mv(o.done), step: mv(o.step), score: mv(o.score) };
+  };
+  try { const o = migrate(JSON.parse(localStorage.getItem(KEY) || 'null')); if (o) st = { ...st, ...o, set: { ...st.set, ...o.set } }; } catch (e) { }
+  let warned = false;
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { if (!warned) { warned = true; toast('浏览器不允许保存进度，关闭页面后记录会丢失'); } } due(); };
+  function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, 3200); }
+  function applySet() {
+    root.dataset.fu = st.set.fu; root.style.setProperty('--fs', st.set.fs + 'px');
+    root.dataset.theme = st.set.theme || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
+  }
+  /* ---------- 课时 ---------- */
+  const isRev = d => d % 5 === 0, newNo = d => d - Math.floor(d / 5), dayOf = n => n + Math.floor((n - 1) / 4);
+  const covers = d => [0, 1, 2, 3].map(i => d / 5 * 4 - 3 + i);
+  const PARTS = [['序章（高中篇）', 1, 18], ['终章·共通线', 19, 35], ['小春线', 36, 39], ['千晶线', 40, 43], ['麻理线', 44, 46], ['coda·共通', 47, 55], ['coda·和纱线', 56, 58], ['coda·雪菜线', 59, 61], ['coda·和纱另一结局', 62, 62], ['附录小说', 63, 64]].map(([t, a, b]) => [t, a * 2 - 1, b * 2]), DAYS = 160;
+  const dayTitle = d => isRev(d) ? `复习：第 ${d - 4}–${d - 1} 课时` : WA2.lessons[newNo(d) - 1].t;
+  function load(n) {
+    if (WA2.cache[n]) return Promise.resolve(WA2.cache[n]);
+    if (WA2.getLesson) return WA2.wait[n] ||= WA2.getLesson(n).then(() => WA2.cache[n], e => { delete WA2.wait[n]; throw e; }); // 网页版：下载后解密
+    return WA2.wait[n] ||= new Promise((ok, no) => {
+      const s = document.createElement('script'); s.src = `data/L${String(n).padStart(3, '0')}.js`;
+      s.onload = () => WA2.cache[n] ? ok(WA2.cache[n]) : no(); s.onerror = () => { delete WA2.wait[n]; no(new Error('课文数据没有载入')); }; document.head.append(s);
+    });
+  }
+  /* ---------- 词 ---------- */
+  const V = i => WA2.vocab[i], vk = i => V(i)[0] + '|' + V(i)[1];
+  let keyIdx; const byKey = k => { if (!keyIdx) { keyIdx = new Map(); WA2.vocab.forEach((v, i) => keyIdx.set(v[0] + '|' + v[1], i)); } return keyIdx.get(k); };
+  const lvName = l => l || '级外', lvTag = l => `<span class="lv ${l}">${lvName(l)}</span>`;
+  const mean = v => v[4] ? esc(v[4]) : `<small>（英）</small>${esc(v[5])}`;
+  const kana = v => v[1] || v[0];
+  /* ---------- SRS：盒子 0..6 ---------- */
+  const GAP = [0, 1, 2, 4, 8, 16, 35], now = () => Date.now(), dayStart = t => { const d = new Date(t); d.setHours(4, 0, 0, 0); if (d > t) d.setDate(d.getDate() - 1); return +d; };
+  function grade(i, g) { // 0忘 1模糊 2认识
+    const k = vk(i), c = st.srs[k] || [0, 0]; const b = g === 0 ? 0 : g === 1 ? Math.max(1, Math.min(c[0], 2)) : Math.min(6, c[0] + 1);
+    st.srs[k] = [b, b ? dayStart(now()) + GAP[b] * DAYMS : now()]; save();
+  }
+  const addCard = i => { const k = vk(i); if (st.srs[k]) { delete st.srs[k]; save(); return false; } st.srs[k] = [0, now()]; save(); return true; };
+  const dueList = () => Object.entries(st.srs).filter(([, c]) => c[1] <= now()).sort((a, b) => a[1][1] - b[1][1]).map(([k]) => byKey(k)).filter(i => i !== undefined);
+  function due() { const n = WA2.vocab ? dueList().length : 0; $('#due').textContent = n || ''; }
+  /* ---------- 朗读 ---------- */
+  let voice = null; const synth = window.speechSynthesis;
+  const pick = () => { voice = synth ? synth.getVoices().find(v => /^ja/i.test(v.lang)) || null : null; };
+  if (synth) { pick(); synth.onvoiceschanged = pick; }
+  function say(t) {
+    if (!synth) return toast('这个浏览器不支持朗读'); pick();
+    if (!voice) return toast('系统里没有日语语音。Windows：设置 → 时间和语言 → 语音 → 添加语音 → 日语');
+    synth.cancel(); const u = new SpeechSynthesisUtterance(t.replace(/[「」『』…]/g, ' ')); u.voice = voice; u.lang = 'ja-JP'; u.rate = +st.set.rate; synth.speak(u);
+  }
+  const spk = t => `<button class="ico" data-say="${esc(t)}" title="朗读" aria-label="朗读">▶</button>`;
+  /* ---------- 注音与课文 ---------- */
+  function ruby(s, r, ez) {
+    if (!r || !KAN.test(s)) return esc(s);
+    const hira = x => x.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 96)); let a = 0, b = 0; const hs = hira(s), hr = hira(r);
+    while (a < s.length && a < r.length && !KAN.test(s[a]) && hs[a] === hr[a]) a++;
+    while (b < s.length - a && b < r.length - a && !KAN.test(s[s.length - 1 - b]) && hs[s.length - 1 - b] === hr[r.length - 1 - b]) b++;
+    const mid = r.slice(a, r.length - b); if (!mid) return esc(s);
+    return esc(s.slice(0, a)) + `<ruby${ez ? ' class="ez"' : ''}>${esc(s.slice(a, s.length - b))}<rt>${esc(mid)}</rt></ruby>` + esc(s.slice(s.length - b));
+  }
+  const toks = (tk, core) => tk.map(t => typeof t === 'string' ? esc(t) : t.length < 3 ? ruby(t[0], t[1]) :
+    `<span class="tk${core && core.has(t[2]) ? ' core' : ''}" data-v="${t[2]}">${ruby(t[0], t[1], /N[345]/.test((V(t[2]) || [])[3]))}</span>`).join('');
+  const plain = tk => tk.map(t => typeof t === 'string' ? t : t[0]).join('');
+  const line = (r, core, zh) => `<div class="ln${r[1] ? '' : ' nar'}"><span class="sp" lang="ja">${esc(r[1])}</span><span class="jp" lang="ja">${toks(r[2], core)}</span>${spk(plain(r[2]))}${zh ? `<span class="zh">${esc(zh)}</span>` : ''}</div>`;
+  const rowOf = (d, id) => { let a = 0, b = d.rows.length - 1; while (a <= b) { const m = a + b >> 1; if (d.rows[m][0] === id) return d.rows[m]; d.rows[m][0] < id ? a = m + 1 : b = m - 1; } };
+  async function sentence(i) { const v = V(i); try { const d = await load(v[10]); const r = rowOf(d, v[9]); return r ? { r, n: v[10] } : null; } catch (e) { return null; } }
+  const markWord = (r, i) => {
+    if (!r[2].some(t => t[2] === i)) { const s = plain(r[2]), w = V(i)[0]; for (let l = w.length; l >= 2; l--) if (s.includes(w.slice(0, l))) return hl(s, w.slice(0, l)); return esc(s); }
+    return markTok(r, i);
+  };
+  const markTok = (r, i) => r[2].map(t => typeof t === 'string' ? esc(t) : t[2] === i ? `<mark>${ruby(t[0], t[1])}</mark>` : ruby(t[0], t[1])).join('');
+  /* ---------- 词表 ---------- */
+  const wordRow = i => { const v = V(i); return `<div class="wd" data-w="${i}"><span class="w" lang="ja">${esc(v[0])}<span class="k">${esc(v[1])} ${esc(v[6])}</span></span><span class="g">${mean(v)} <small>· ${esc(v[2])}</small></span><span class="t">${lvTag(v[3])}${spk(v[0])}<button class="ico" data-ex="${i}" title="看例句">例</button><button class="ico${st.srs[vk(i)] ? ' on' : ''}" data-add="${i}" title="加入或移出复习本" aria-label="加入或移出复习本">★</button></span></div>`; };
+  function wordList(el, ids, step = 100) { let n = 0; el.innerHTML = '<div class="words"></div>'; const box = el.firstChild; const more = () => { box.insertAdjacentHTML('beforeend', ids.slice(n, n + step).map(wordRow).join('')); n += step; b.hidden = n >= ids.length; b.textContent = `继续显示（还有 ${ids.length - n} 个）`; }; const b = document.createElement('button'); b.className = 'btn'; b.style.marginTop = '10px'; b.onclick = more; el.append(b); more(); if (!ids.length) el.innerHTML = '<p class="empty">没有符合条件的词</p>'; }
+  /* ---------- 全局点击 ---------- */
+  const pop = $('#pop');
+  document.addEventListener('click', async e => {
+    const t = e.target.closest('[data-say],[data-ex],[data-add],[data-v]');
+    if (!e.target.closest('#pop') && !(t && t.dataset.v)) pop.hidden = true;
+    if (!t) { const l = e.target.closest('.zhoff .ln,.jpoff .ln'); if (l) l.classList.toggle('sh'); return; }
+    if (t.dataset.say !== undefined) return say(t.dataset.say);
+    if (t.dataset.add !== undefined) { const on = addCard(+t.dataset.add); $$(`[data-add="${t.dataset.add}"]`).forEach(b => b.classList.toggle('on', on)); return toast(on ? '已加入复习本' : '已移出复习本'); }
+    if (t.dataset.ex !== undefined) {
+      const i = +t.dataset.ex, w = t.closest('.wd'), old = $('.ex', w); if (old) return old.remove();
+      const s = await sentence(i); if (!$('.ex', w)) w.insertAdjacentHTML('beforeend', `<div class="ex">${s ? `<span lang="ja">${s.r[1] ? esc(s.r[1]) + '：' : ''}${markWord(s.r, i)}</span> <small>第 ${dayOf(s.n)} 课时</small>` : '没有找到例句'}</div>`); return;
+    }
+    showPop(+t.dataset.v, t);
+  });
+  function showPop(i, t, ctx) {
+    const v = V(i), b = t.getBoundingClientRect();
+    pop.innerHTML = `<div class="row"><span class="w" lang="ja">${esc(v[0])}</span>${lvTag(v[3])}<span class="grow"></span>${spk(v[0])}<button class="ico${st.srs[vk(i)] ? ' on' : ''}" data-add="${i}" title="加入或移出复习本">★</button></div><div class="sub" lang="ja">${esc(kana(v))} ${esc(v[6])} · ${esc(v[2])} · 全作 ${v[7]} 次</div>${ctx ? `<div style="margin-top:6px"><b>文中：${esc(ctx)}</b></div>` : ''}<div style="margin-top:6px">${mean(v)}</div>`;
+    pop.hidden = false; const top = b.bottom + scrollY + 6; pop.style.left = Math.max(12, Math.min(b.left + scrollX, root.clientWidth - pop.offsetWidth - 12)) + 'px';
+    pop.style.top = (b.bottom + pop.offsetHeight + 12 > innerHeight && b.top > pop.offsetHeight + 80 ? b.top + scrollY - pop.offsetHeight - 6 : top) + 'px';
+  }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') pop.hidden = true; if (WA2.keys && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) WA2.keys(e); });
+  /* ---------- 单词卡 ---------- */
+  function cards(el, ids, title, onEnd) {
+    let q = ids.slice(), done = 0, open = false; const total = q.length, again = new Set();
+    if (!total) { el.innerHTML = `<p class="empty">这里没有要学的卡片</p>`; return; }
+    const show = () => {
+      if (!q.length) { WA2.keys = null; el.innerHTML = `<div class="flash card" style="text-align:center"><h2 style="margin-top:0">这一组学完了</h2><p>共 ${total} 个词，其中 ${again.size} 个忘过。到期后会出现在“复习”里。</p><button class="btn pri" id="end">返回</button></div>`; $('#end', el).onclick = onEnd; return; }
+      const i = q[0], v = V(i); open = false;
+      el.innerHTML = `<div class="flash"><div class="row sub" style="margin-bottom:8px"><span class="grow">${esc(title)}</span><span>${done} / ${total}</span><button class="ico" id="quit">结束</button></div><div class="bar"><i style="width:${done / total * 100}%"></i></div><div class="card face" id="face" style="margin-top:12px"><div>${lvTag(v[3])}</div><div class="big" lang="ja">${esc(v[0])}</div><div id="back" hidden><div class="kana" lang="ja">${esc(kana(v))} ${esc(v[6])}</div><div class="mean">${mean(v)}</div></div><div class="sent" lang="ja" id="sent"></div></div><div class="acts" id="acts"><button class="btn pri" style="grid-column:1/-1" id="flip">显示答案（空格）</button></div></div>`;
+      sentence(i).then(s => { if (q[0] === i && s && $('#sent', el)) $('#sent', el).innerHTML = markWord(s.r, i); });
+      $('#face', el).onclick = flip; $('#flip', el).onclick = flip; $('#quit', el).onclick = () => { WA2.keys = null; onEnd(); };
+    };
+    const flip = () => {
+      if (open) return; open = true; $('#back', el).hidden = false; if (voice) say(V(q[0])[0]);
+      $('#acts', el).innerHTML = ['忘了', '模糊', '认识'].map((t, g) => `<button class="btn" data-g="${g}">${t}（${g + 1}）</button>`).join('');
+      $$('[data-g]', el).forEach(b => b.onclick = () => rate(+b.dataset.g));
+    };
+    const rate = g => { const i = q.shift(); if (g === 0) { again.add(i); q.splice(Math.min(6, q.length), 0, i); } else done++; if (g === 2 && again.has(i)) grade(i, 1); else grade(i, g); show(); };
+    WA2.keys = e => { if (e.key === ' ' || e.key === 'Enter') { if (e.target.tagName === 'BUTTON' && e.target.id !== 'flip') return; e.preventDefault(); flip(); } else if (open && '123'.includes(e.key)) rate(+e.key - 1); };
+    show();
+  }
+  /* ---------- 测验 ---------- */
+  const shuf = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0;[a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const uniq = (right, pool, n = 3) => { const s = new Set([right]), o = []; for (const x of shuf(pool)) { if (o.length >= n) break; if (x && !s.has(x)) { s.add(x); o.push(x); } } return shuf([right, ...o]); };
+  const short = z => z.replace(/（[^）]*）/g, '').split(/[；;]/)[0].trim() || z;
+  async function makeQuiz(ns, size) {
+    const core = ns.flatMap(n => WA2.lessons[n - 1].core), gs = ns.flatMap(n => WA2.lessons[n - 1].g), Q = [], near = i => core.filter(j => j !== i && V(j)[2] === V(i)[2]).concat(core.filter(j => j !== i));
+    const a = shuf(core), nM = Math.round(size * .35), nR = Math.round(size * .2), nC = Math.round(size * .2); let p = 0;
+    const dist = (i, f) => { const same = near(i).filter(j => V(j)[2] === V(i)[2]).map(f); return same.length >= 6 ? same : near(i).map(f); };
+    for (let c = 0; c < nM && p < a.length; c++) { const i = a[p++]; Q.push({ k: '词义', stem: `<span lang="ja">${esc(V(i)[0])}</span>`, right: short(V(i)[4]), opts: uniq(short(V(i)[4]), dist(i, j => short(V(j)[4]))), v: i, why: `${kana(V(i))}　${V(i)[4]}` }); }
+    const kan = a.slice(p).filter(i => KAN.test(V(i)[0]) && V(i)[1]);
+    for (const i of kan.slice(0, nR)) { const L = V(i)[1].length; const near2 = core.filter(j => j !== i && V(j)[1]).sort((x, y) => Math.abs(V(x)[1].length - L) - Math.abs(V(y)[1].length - L)).slice(0, 12); const tail = V(i)[1].slice(-1), t2 = near2.filter(j => V(j)[1].slice(-1) === tail); Q.push({ k: '读音', stem: `<span lang="ja">${esc(V(i)[0])}</span>`, right: V(i)[1], opts: uniq(V(i)[1], (t2.length > 3 ? t2 : near2).map(j => V(j)[1])), v: i, ja: 1, why: V(i)[4] }); }
+    const inv = a.filter(i => !/動詞|形容/.test(V(i)[2]) || V(i)[2] === '形容動詞'); let c = 0;
+    for (const i of inv) {
+      if (c >= nC) break; const s = await sentence(i); if (!s) continue; const n = s.r[2].filter(t => t[2] === i && typeof t !== 'string'); if (n.length !== 1 || n[0][0] !== V(i)[0]) continue;
+      const pool = inv.filter(j => j !== i && V(j)[2] === V(i)[2] && V(j)[3] === V(i)[3]).map(j => V(j)[0]); const pl = pool.length >= 3 ? pool : inv.filter(j => j !== i).map(j => V(j)[0]);
+      Q.push({ k: `填空　提示：${short(V(i)[4])}`, stem: `<span lang="ja">${s.r[1] ? esc(s.r[1]) + '：' : ''}${s.r[2].map(t => typeof t === 'string' ? esc(t) : t[2] === i ? '＿＿＿' : esc(t[0])).join('')}</span>`, right: V(i)[0], opts: uniq(V(i)[0], pl), v: i, ja: 1, why: `${kana(V(i))}　${V(i)[4]}` }); c++;
+    }
+    for (const g of shuf(gs).slice(0, size - Q.length)) { const G = WA2.grammar[g], x = shuf(G.x)[0]; const pool = WA2.grammar.filter(o => o !== G && o.lv === G.lv).map(o => o.m); Q.push({ k: `语法　${G.t}`, stem: x ? `<span lang="ja">${hl(x[2], x[4])}</span>` : `<span lang="ja">${esc(G.ej)}</span>`, right: G.m, opts: uniq(G.m, pool), g, why: x ? x[3] : G.ez }); }
+    const used = new Set(Q.map(q => q.v)); for (const i of a) { if (Q.length >= size) break; if (used.has(i)) continue; Q.push({ k: '词义', stem: `<span lang="ja">${esc(V(i)[0])}</span>`, right: short(V(i)[4]), opts: uniq(short(V(i)[4]), dist(i, j => short(V(j)[4]))), v: i, why: `${kana(V(i))}　${V(i)[4]}` }); }
+    return shuf(Q);
+  }
+  function quiz(el, d, ns, size) {
+    const best = st.score[d]; el.innerHTML = `<div class="card"><h2 style="margin-top:0">${size} 题小测</h2><p>词义、读音、例句填空和语法混合出题，每次题目不同。答错的词会自动进入复习本。</p>${best !== undefined ? `<p class="sub">最好成绩：${best}%</p>` : ''}<button class="btn pri" id="go">开始</button></div>`;
+    $('#go', el).onclick = async () => {
+      el.innerHTML = '<p class="empty">正在出题……</p>'; const Q = await makeQuiz(ns, size), miss = []; let p = 0, ok = 0;
+      const show = () => {
+        if (p >= Q.length) {
+          WA2.keys = null; const pc = Math.round(ok / Q.length * 100); st.score[d] = Math.max(pc, st.score[d] || 0); mark(d, 'quiz');
+          el.innerHTML = `<div class="card"><h2 style="margin-top:0">答对 ${ok} / ${Q.length}（${pc}%）</h2>${miss.length ? '<p>需要再看一遍：</p><ul>' + miss.map(q => `<li>${q.v !== undefined ? ja(V(q.v)[0]) + '　' + esc(q.why) : ja(WA2.grammar[q.g].t) + '　' + esc(q.right)}</li>`).join('') + '</ul>' : '<p>全部正确。</p>'}<div class="row"><button class="btn" id="re">再测一次</button><button class="btn pri" id="fin">完成这一课时</button></div></div>`;
+          $('#re', el).onclick = () => quiz(el, d, ns, size); $('#fin', el).onclick = () => finish(d); return;
+        }
+        const q = Q[p]; let picked = false;
+        el.innerHTML = `<div class="q"><div class="row sub"><span class="grow">${esc(q.k)}</span><span>${p + 1} / ${Q.length}</span></div><div class="bar" style="margin-top:6px"><i style="width:${p / Q.length * 100}%"></i></div><div class="card" style="margin-top:14px"><div class="stem">${q.stem}</div><div class="opts">${q.opts.map((o, i) => `<button class="btn" ${q.ja ? 'lang="ja"' : ''} data-o="${i}">${i + 1}. ${esc(o)}</button>`).join('')}</div><div id="fb" style="margin-top:16px"></div></div></div>`;
+        const choose = i => { if (picked) return; picked = true; const r = q.opts[i] === q.right; r ? ok++ : miss.push(q); if (!r && q.v !== undefined) grade(q.v, 0); $$('[data-o]', el).forEach((b, j) => { b.disabled = true; if (q.opts[j] === q.right) b.classList.add('right'); else if (j === i) b.classList.add('wrong'); }); $('#fb', el).innerHTML = `<div class="row"><span class="grow"><b>${r ? '正确' : '不对'}</b>　${esc(q.why)}</span><button class="btn pri" id="nx">下一题（回车）</button></div>`; $('#nx', el).onclick = nx; $('#nx', el).focus({ preventScroll: true }); };
+        const nx = () => { p++; show(); };
+        $$('[data-o]', el).forEach(b => b.onclick = () => choose(+b.dataset.o));
+        WA2.keys = e => { if (!picked && '1234'.includes(e.key) && +e.key <= q.opts.length) choose(+e.key - 1); };
+      };
+      show();
+    };
+  }
+  /* ---------- 语法 ---------- */
+  const hl = (t, m) => { const i = m ? t.indexOf(m) : -1; return i < 0 ? esc(t) : esc(t.slice(0, i)) + `<mark>${esc(m)}</mark>` + esc(t.slice(i + m.length)); };
+  const gram = (G, n) => `<article class="card gr"><div class="row"><h3 class="grow" lang="ja">${esc(G.t)}</h3><span class="lv ${G.lv}">${G.lv}</span></div><div class="m hid">${esc(G.m)}</div><dl class="hid"><dt>接续</dt><dd lang="ja">${esc(G.c)}</dd><dt>用法</dt><dd>${esc(G.u)}</dd></dl><ul class="exs">${G.x.map(x => `<li><div class="j" lang="ja">${x[1] ? `<small class="sub">${esc(x[1])}：</small>` : ''}${hl(x[2], x[4])}${spk(x[2])}</div><div class="z hid">${esc(x[3])}　<small>${x[0] === n ? '本课台词' : `第 ${dayOf(x[0])} 课时的台词`}</small></div></li>`).join('')}<li class="own"><div class="j" lang="ja">${esc(G.ej)}${spk(G.ej)}</div><div class="z hid">${esc(G.ez)}　<small>自编例句</small></div></li></ul></article>`;
+  /* ---------- 进度 ---------- */
+  function mark(d, s) { (st.step[d] ||= {})[s] = 1; save(); const t = $(`.tabs a[data-t="${s}"]`); if (t) t.classList.add('ok'); }
+  function finish(d) { st.done[d] = now(); save(); toast(`第 ${d} 课时完成`); location.hash = d < DAYS ? `#/d/${d + 1}` : '#/'; }
+  /* ---------- 页面 ---------- */
+  const P = {};
+  P[''] = () => {
+    const n = Object.keys(st.done).length; let cur = 1; while (cur < DAYS && st.done[cur]) cur++; const dl = dueList().length;
+    const cell = d => `<a class="day${st.done[d] ? ' done' : ''}${d === cur && !st.done[d] ? ' now' : ''}${isRev(d) ? ' rev' : ''}" href="#/d/${d}"><span class="no">${d}</span><span class="grow"><b lang="${isRev(d) ? 'zh' : 'ja'}">${esc(dayTitle(d))}</b><small>${isRev(d) ? '复习课' : `${WA2.lessons[newNo(d) - 1].core.length} 词 · ${WA2.lessons[newNo(d) - 1].g.length} 个语法点`}${st.score[d] !== undefined ? ` · 小测 ${st.score[d]}%` : ''}</small></span></a>`;
+    app.innerHTML = `<h1>${n === 0 ? '从第 1 课时开始' : n >= DAYS ? `${DAYS} 课时全部完成` : `已完成 ${n} / ${DAYS} 课时`}</h1><p class="sub">每篇课文分上、下两课时，每课时约 40 个词；每 4 课时新课安排 1 次复习。课文顺序就是剧情顺序；人物线之间互不相连，分段标出。</p>
+    <div class="card today"><div><div class="sub">下一课时 · 第 ${cur} 课时</div><div style="font-size:20px;font-weight:600" lang="${isRev(cur) ? 'zh' : 'ja'}">${esc(dayTitle(cur))}</div><div class="bar" style="margin-top:10px"><i style="width:${n / DAYS * 100}%"></i></div></div><div class="row"><a class="btn pri" href="#/d/${cur}">开始学习</a>${dl ? `<a class="btn" href="#/cards">先复习 ${dl} 个词</a>` : ''}</div></div>` +
+      PARTS.map(([t, a, b]) => { const end = b % 4 === 0 ? dayOf(b) + 1 : dayOf(b); let h = ''; for (let d = dayOf(a); d <= end; d++) h += cell(d); return `<h2>${t}</h2><div class="days">${h}</div>`; }).join('');
+  };
+  P.d = async (d, tab) => {
+    d = +d; if (!(d >= 1 && d <= DAYS)) return P[''](); const rev = isRev(d), ns = rev ? covers(d) : [newNo(d)], M = WA2.lessons[ns[0] - 1];
+    const T = rev ? [['intro', '回顾'], ['words', '单词'], ['story', '短文回想'], ['gram', '语法自测'], ['read', '看中文想日文'], ['quiz', '综合测验']] : [['intro', '导读'], ['story', '短文'], ['words', '单词'], ['gram', '语法'], ['read', '精读'], ['full', '全文'], ['quiz', '小测']];
+    if (!T.some(x => x[0] === tab)) tab = 'intro'; const s = st.step[d] || {};
+    app.innerHTML = `<div class="row sub"><a href="#/">全部课程</a><span class="grow"></span>${d > 1 ? `<a href="#/d/${d - 1}">上一课时</a>` : ''}${d < DAYS ? `<a href="#/d/${d + 1}">下一课时</a>` : ''}</div><h1 style="margin-top:8px"><span class="sub" style="font-size:16px;font-weight:400">第 ${d} 课时　</span><span lang="${rev ? 'zh' : 'ja'}">${esc(dayTitle(d))}</span></h1><div class="tabs">${T.map(x => `<a href="#/d/${d}/${x[0]}" data-t="${x[0]}" class="${x[0] === tab ? 'on' : ''}${s[x[0]] ? ' ok' : ''}">${x[1]}</a>`).join('')}</div><section id="sec"></section><div class="row" style="margin-top:26px" id="foot"></div>`;
+    const sec = $('#sec'), foot = $('#foot'), ix = T.findIndex(x => x[0] === tab), nx = T[ix + 1];
+    foot.innerHTML = nx ? `<a class="btn pri" href="#/d/${d}/${nx[0]}" id="next">学完了，去“${nx[1]}”</a>` : `<button class="btn${st.done[d] ? '' : ' pri'}" id="next">${st.done[d] ? '已完成，去下一课时' : '标记这一课时完成'}</button>`;
+    $('#next').onclick = () => { mark(d, tab); if (!nx) finish(d); };
+    const core = ns.flatMap(n => WA2.lessons[n - 1].core), coreSet = new Set(ns.flatMap(n => [n, n % 2 ? n + 1 : n - 1]).flatMap(n => WA2.lessons[n - 1].core));
+    if (tab === 'intro') {
+      sec.innerHTML = ns.filter(n => !rev || n % 2).map(n => { const L = WA2.lessons[n - 1]; return `<div class="card">${rev ? `<h3 style="margin-top:0" lang="ja">${esc(L.t.slice(0, -3))}　<small><a href="#/d/${dayOf(n)}" lang="zh">上</a>　<a href="#/d/${dayOf(n + 1)}" lang="zh">下</a></small></h3>` : ''}<p style="margin:0">${esc(L.s)}</p>${rev ? '' : `<p class="sub" style="margin:8px 0 0">这是整篇的梗概，这一课时学${n % 2 ? '前' : '后'}半篇，<a href="#/d/${dayOf(n % 2 ? n + 1 : n - 1)}">${n % 2 ? '后' : '前'}半篇在第 ${dayOf(n % 2 ? n + 1 : n - 1)} 课时</a>。</p>`}</div>`; }).join('') +
+        (rev ? `<h2>这次复习</h2><p>${core.length} 个核心词、${ns.reduce((a, n) => a + WA2.lessons[n - 1].g.length, 0)} 个语法点、4 篇短文、4 段精读，最后做 30 题综合测验。先过忘过的词，时间不够时可以跳过已经认识的。</p>` :
+          `<h2>这一课学什么</h2><p>核心词：<span lang="ja">${core.slice(0, 14).map(i => esc(V(i)[0])).join('、')}</span> 等 ${core.length} 个</p><p>语法：<span lang="ja">${M.g.map(g => esc(WA2.grammar[g].t)).join('　|　')}</span></p><p class="sub">课文共 ${M.cnt[1]} 行，本课首次出现的词 ${M.cnt[2]} 个。建议顺序：短文 → 单词 → 语法 → 精读 → 小测，全文按时间选读。</p>`);
+    } else if (tab === 'story') {
+      const N = [['zh', '日语＋释义'], ['ja', '只看日语'], ['rec', '看中文想日语']], tip = { zh: '先读这一档：故事用中文写，本课的词换成了日语，后面括号里是文中的意思。', ja: '释义收起来了。先靠上下文猜，猜不出再点词看；点过的词会画上虚线。', rec: '黄色的地方原来是日语词。先在心里说出来，再点一下核对。' };
+      let m = rev ? 'rec' : st.set.sm || 'zh'; const seen = new Set();
+      const word = t => `<span class="sw" tabindex="0" role="button" data-i="${t[0]}"><span class="sj" lang="ja">${ruby(V(t[0])[0], V(t[0])[1], /N[345]/.test(V(t[0])[3]))}</span><span class="sz">${esc(t[1])}</span></span>`;
+      sec.innerHTML = `<div class="row" style="margin-bottom:8px">${N.map(x => `<button class="btn" data-m="${x[0]}">${x[1]}</button>`).join('')}</div><p class="sub" id="tip"></p>${tools()}<div id="sto">${ns.map(n => { const S = WA2.story[n - 1]; return `<article class="card story"><h3 style="margin-top:0">${esc(S[0])}</h3>${S[1].map(p => `<p>${p.map(t => typeof t === 'string' ? esc(t) : word(t)).join('')}</p>`).join('')}</article>`; }).join('')}</div><div class="card row"><span class="grow" id="sn"></span><button class="btn" id="sa">把这些词加入复习本</button></div><p class="sub">短文由 Claude 按剧情改写，细节与原作有出入，不是游戏原文。动词和形容词一律写原形（字典形），实际怎么变形请看“精读”。</p>`; wire();
+      const set = x => { m = x; $('#sto').className = 'm-' + x; $('#tip').textContent = tip[x]; $$('[data-m]', sec).forEach(b => b.classList.toggle('on', b.dataset.m === x)); $$('.sw.open', sec).forEach(e => e.classList.remove('open')); pop.hidden = true; };
+      const cnt = () => { $('#sn').textContent = seen.size ? `点开看过 ${seen.size} 个词` : '没把握的词点一下，会记在这里'; $('#sa').disabled = !seen.size; }; cnt();
+      $$('[data-m]', sec).forEach(b => b.onclick = () => { set(b.dataset.m); if (!rev) { st.set.sm = m; save(); } });
+      const hit = e => { const i = +e.dataset.i; if (m === 'rec') return e.classList.toggle('open'); $$(`.sw[data-i="${i}"]`, sec).forEach(x => x.classList.add('seen')); seen.add(i); cnt(); showPop(i, e, $('.sz', e).textContent); };
+      $('#sto').onclick = ev => { const e = ev.target.closest('.sw'); if (e) { ev.stopPropagation(); hit(e); } };
+      $('#sto').onkeydown = ev => { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('.sw')) { ev.preventDefault(); hit(ev.target); } };
+      $('#sa').onclick = () => { let k = 0; seen.forEach(i => { if (!st.srs[vk(i)]) { st.srs[vk(i)] = [0, now()]; k++; } }); save(); toast(k ? `已把 ${k} 个词加入复习本` : '这些词已经在复习本里了'); };
+      set(m);
+    } else if (tab === 'words') {
+      const weak = core.filter(i => st.srs[vk(i)] && st.srs[vk(i)][0] <= 1), fresh = core.filter(i => !st.srs[vk(i)]);
+      const home = () => {
+        foot.hidden = false; WA2.keys = null; sec.innerHTML = `<div class="row" style="margin-bottom:14px"><button class="btn pri" id="fc">用卡片学 ${core.length} 个核心词</button>${rev && weak.length ? `<button class="btn" id="wk">只看不熟的 ${weak.length} 个</button>` : ''}${!rev && fresh.length && fresh.length < core.length ? `<button class="btn" id="fr">只学没学过的 ${fresh.length} 个</button>` : ''}<span class="sub">点“例”看原句，点★加入复习本</span></div><div id="wl"></div>${rev ? '' : '<h2>本课首次出现的其他词</h2><p class="sub">选学，不计入进度。按 JLPT 级别分开，点开查看。</p><div id="more"></div>'}`;
+        wordList($('#wl'), core, 200); const run = ids => { foot.hidden = true; cards(sec, ids, dayTitle(d), () => { mark(d, 'words'); home(); }); };
+        $('#fc').onclick = () => run(core); if ($('#wk')) $('#wk').onclick = () => run(weak); if ($('#fr')) $('#fr').onclick = () => run(fresh);
+        if (!rev) load(ns[0]).then(D => { const el = $('#more'); if (!el) return; ['N1', 'N2', 'N3', '', 'N4', 'N5'].forEach(l => { const ids = D.new.filter(i => V(i)[3] === l && !V(i)[11]); if (!ids.length) return; const x = document.createElement('details'); x.className = 'lvbox'; x.innerHTML = `<summary>${lvTag(l)}　${ids.length} 个词</summary><button class="btn" style="margin-bottom:8px">用卡片学这一组</button><div></div>`; x.ontoggle = () => { if (x.open && !x.lastChild.firstChild) wordList(x.lastChild, ids); }; $('button', x).onclick = () => { scrollTo(0, 0); run(ids); }; el.append(x); }); }).catch(fail);
+      }; home();
+    } else if (tab === 'gram') {
+      const gs = ns.flatMap(n => WA2.lessons[n - 1].g.map(g => [g, n]));
+      sec.innerHTML = (rev ? '<p class="sub">先看例句想意思和用法，再点卡片显示答案。</p>' : '') + gs.map(([g, n]) => gram(WA2.grammar[g], n)).join('');
+      if (rev) $$('.gr', sec).forEach(c => { c.classList.add('cover'); c.onclick = e => { if (!e.target.closest('button')) c.classList.toggle('cover'); }; });
+    } else if (tab === 'read') {
+      sec.innerHTML = '<p class="empty">正在载入……</p>'; let h = '';
+      try { for (const n of ns) { const L = WA2.lessons[n - 1], R = []; for (const [q, id, z] of L.rd) R.push([rowOf(await load(q), id), z]); h += `<div class="card">${rev ? `<h3 style="margin-top:0" lang="ja">${esc(L.t)}</h3>` : ''}${R.map(([r, z]) => line(r, coreSet, z)).join('')}${L.note ? `<div class="note">${esc(L.note)}</div>` : ''}</div>`; } } catch (e) { return fail(); }
+      if (location.hash !== `#/d/${d}/read`) return;
+      sec.innerHTML = tools(rev ? 'jp' : 'zh') + `<div id="txt"${rev ? ' class="jpoff"' : ''}>${h}</div>`; wire();
+    } else if (tab === 'full') {
+      sec.innerHTML = '<p class="empty">正在载入……</p>'; let D; try { D = await load(ns[0]); } catch (e) { return fail(); } if (location.hash !== `#/d/${d}/full`) return;
+      sec.innerHTML = tools() + '<p class="sub">点任何一个词查释义；带下划线的是这一篇（上、下两课时）的核心词。全文没有逐句翻译。亲密场面已略去，用“略”标出。</p><div class="card" id="txt"></div><button class="btn" id="mr"></button>'; wire(); let n = 0; const S = 120;
+      const more = () => { $('#txt').insertAdjacentHTML('beforeend', D.rows.slice(n, n + S).map(r => (r[3] === 1 ? '<div class="brk">＊　＊　＊</div>' : r[3] === 2 ? '<div class="brk">（略）</div>' : '') + line(r, coreSet)).join('')); n += S; $('#mr').hidden = n >= D.rows.length; $('#mr').textContent = `继续（${Math.min(n, D.rows.length)} / ${D.rows.length} 行）`; }; $('#mr').onclick = more; more();
+    } else quiz(sec, d, ns, rev ? 30 : 15);
+  };
+  const fail = () => { const s = $('#sec') || app; s.innerHTML = `<p class="empty">课文数据没有载入。${WA2.getLesson ? '请检查网络后刷新。' : '请确认 data 文件夹和 index.html 在一起。'}</p>`; };
+  const tools = z => `<div class="row" style="margin-bottom:12px"><span class="sub">注音</span>${[['on', '全部'], ['hard', '只标 N2 以上'], ['off', '隐藏']].map(x => `<button class="btn${st.set.fu === x[0] ? ' on' : ''}" data-fu="${x[0]}">${x[1]}</button>`).join('')}${z === 'zh' ? '<button class="btn" data-z="zhoff">遮住译文</button>' : z === 'jp' ? '<button class="btn on" data-z="jpoff">遮住日文</button><span class="sub">点一行看答案</span>' : ''}</div>`;
+  const wire = () => { $$('[data-fu]', app).forEach(b => b.onclick = () => { st.set.fu = b.dataset.fu; save(); applySet(); $$('[data-fu]', app).forEach(x => x.classList.toggle('on', x === b)); }); $$('[data-z]', app).forEach(b => b.onclick = () => { b.classList.toggle('on', $('#txt').classList.toggle(b.dataset.z)); }); };
+  P.cards = () => {
+    const l = dueList(), all = Object.keys(st.srs).length, box = [0, 0, 0]; Object.values(st.srs).forEach(c => box[c[0] < 2 ? 0 : c[0] < 5 ? 1 : 2]++);
+    app.innerHTML = `<h1>单词复习</h1><p class="sub">复习间隔依次为 1、2、4、8、16、35 天，忘了就从头开始。</p><div class="card row"><div class="grow"><b style="font-size:20px">${l.length ? `现在有 ${l.length} 个词到期` : '现在没有到期的词'}</b><div class="sub">复习本共 ${all} 个：刚开始 ${box[0]}，正在巩固 ${box[1]}，基本记住 ${box[2]}</div></div>${l.length ? `<button class="btn pri" id="go">开始复习${l.length > 60 ? '（先做 60 个）' : ''}</button>` : ''}</div><div id="cz"></div>`;
+    if (l.length) $('#go').onclick = () => cards(app, l.slice(0, 60), '到期复习', () => P.cards());
+    const ids = Object.keys(st.srs).map(byKey).filter(i => i !== undefined); if (ids.length) { $('#cz').innerHTML = '<h2>复习本里的词</h2><div></div>'; wordList($('#cz').lastChild, ids.reverse(), 60); }
+  };
+  const F = { lv: '', q: '', core: false, sort: 'l' };
+  P.vocab = () => {
+    const cnt = {}; WA2.vocab.forEach(v => cnt[v[3]] = (cnt[v[3]] || 0) + 1);
+    app.innerHTML = `<h1>词汇总表</h1><p class="sub">全作 ${WA2.vocab.length.toLocaleString()} 个词，默认按剧情里第一次出现的顺序排。级别参考民间整理的 JLPT 词表，官方不公布词表。</p><div class="row" style="margin-bottom:10px"><input class="field grow" id="q" type="search" placeholder="搜日文、假名或中文" value="${esc(F.q)}" aria-label="搜索词汇"><select class="field" id="so" aria-label="排序"><option value="l">按剧情顺序</option><option value="n">按出现次数</option></select></div><div class="row" id="lv" style="margin-bottom:14px">${[['*', '全部', WA2.vocab.length], ...['N1', 'N2', 'N3', 'N4', 'N5'].map(l => [l, l, cnt[l]]), ['', '级外', cnt['']]].map(x => `<button class="btn" data-l="${x[0]}">${x[1]} <small>${x[2]}</small></button>`).join('')}<button class="btn" id="co">只看核心词</button></div><div id="vl"></div>`;
+    if (!F.on) { F.on = 1; F.lv = '*'; } $('#so').value = F.sort;
+    const draw = () => { $$('[data-l]').forEach(b => b.classList.toggle('on', b.dataset.l === F.lv)); $('#co').classList.toggle('on', F.core); const q = F.q.trim().toLowerCase(); let r = []; WA2.vocab.forEach((v, i) => { if ((F.lv === '*' || v[3] === F.lv) && (!F.core || v[11]) && (!q || v[0].includes(q) || v[1].includes(q) || v[4].includes(q) || v[5].toLowerCase().includes(q))) r.push(i); }); if (F.sort === 'n') r.sort((a, b) => V(b)[7] - V(a)[7]); if (q) r.sort((a, b) => (V(b)[0] === q || V(b)[1] === q) - (V(a)[0] === q || V(a)[1] === q)); $('#vl').innerHTML = `<p class="sub">${r.length} 个词</p><div></div>`; wordList($('#vl').lastChild, r); };
+    let t; $('#q').oninput = e => { F.q = e.target.value; clearTimeout(t); t = setTimeout(draw, 180); }; $('#so').onchange = e => { F.sort = e.target.value; draw(); }; $('#co').onclick = () => { F.core = !F.core; draw(); }; $$('[data-l]').forEach(b => b.onclick = () => { F.lv = b.dataset.l; draw(); }); draw();
+  };
+  const H = { lv: '*', q: '' };
+  P.grammar = () => {
+    app.innerHTML = `<h1>语法总表</h1><p class="sub">${WA2.grammar.length} 个语法点。例句标明出自第几课时；译文由 Claude 翻译。</p><div class="row" style="margin-bottom:14px"><input class="field grow" id="q" type="search" placeholder="搜语法形式或中文意思" value="${esc(H.q)}" aria-label="搜索语法">${['*', '口语', 'N3', 'N2', 'N1', '文学'].map(l => `<button class="btn" data-l="${l}">${l === '*' ? '全部' : l} <small>${l === '*' ? WA2.grammar.length : WA2.grammar.filter(g => g.lv === l).length}</small></button>`).join('')}</div><div id="gl"></div>`;
+    const draw = () => { $$('[data-l]').forEach(b => b.classList.toggle('on', b.dataset.l === H.lv)); const q = H.q.trim(), r = WA2.grammar.filter(g => (H.lv === '*' || g.lv === H.lv) && (!q || (g.t + g.m + g.u).includes(q))); $('#gl').innerHTML = r.length ? r.map(g => `<details class="lvbox"><summary><b lang="ja">${esc(g.t)}</b>　${esc(g.m)}　<span class="lv ${g.lv}">${g.lv}</span> <small class="sub">第 ${dayOf(g.l)} 课时</small></summary></details>`).join('') : '<p class="empty">没有符合条件的语法</p>'; $$('#gl details').forEach((x, i) => x.ontoggle = () => { if (x.open && !$('.gr', x)) x.insertAdjacentHTML('beforeend', gram(r[i], 0)); }); };
+    $('#q').oninput = e => { H.q = e.target.value; draw(); }; $$('[data-l]').forEach(b => b.onclick = () => { H.lv = b.dataset.l; draw(); }); draw();
+  };
+  P.basics = () => { const g = {}; WA2.basics.forEach(b => (g[b[0]] ||= []).push(b)); app.innerHTML = `<h1>基础速查</h1><p class="sub">N5–N4 的变形和基本句型，忘了时回来查。课程正文从 N3 以上讲起。</p>` + Object.entries(g).map(([k, r]) => `<h2>${esc(k)}</h2><div class="scroll"><table><tr><th>形式</th><th>变化或意思</th><th>例</th><th>说明</th></tr>${r.map(b => `<tr><td lang="ja"><b>${esc(b[1])}</b></td><td lang="ja">${esc(b[2])}</td><td lang="ja">${esc(b[3])}</td><td>${esc(b[4])}</td></tr>`).join('')}</table></div>`).join(''); };
+  P.settings = () => {
+    const s = st.set, sel = (id, v, o) => `<select class="field" id="${id}">${o.map(x => `<option value="${x[0]}"${String(v) === String(x[0]) ? ' selected' : ''}>${x[1]}</option>`).join('')}</select>`;
+    app.innerHTML = `<h1>设置</h1><div class="card"><div class="set"><label for="th">外观</label>${sel('th', s.theme, [['', '跟随系统'], ['light', '浅色'], ['dark', '深色']])}</div><div class="set"><label for="fu">课文注音</label>${sel('fu', s.fu, [['on', '全部'], ['hard', '只标 N2 以上'], ['off', '隐藏']])}</div><div class="set"><label for="fs">课文字号</label>${sel('fs', s.fs, [[17, '小'], [19, '中'], [22, '大'], [25, '特大']])}</div><div class="set"><label for="rt">朗读速度</label>${sel('rt', s.rate, [[.6, '很慢'], [.75, '慢'], [.9, '稍慢'], [1, '正常']])}</div><div class="set"><span>日语语音<br><small class="sub">${voice ? esc(voice.name) : '没有找到。Windows：设置 → 时间和语言 → 语音 → 添加语音 → 日语，装好后重新打开浏览器'}</small></span>${spk('届かない恋をしていても')}</div></div>
+    <h2>备份进度</h2><div class="card"><p>进度只存在这个浏览器里。清理浏览器数据、换浏览器或移动文件夹之前，先保存一份备份。</p><div class="row"><button class="btn pri" id="ex">保存备份文件</button><label class="btn">读取备份文件<input type="file" id="im" accept=".json" hidden></label><button class="btn" id="cl">清空全部进度</button></div></div>${WA2.lock ? '<p class="sub">手机和电脑的进度各存各的。要换设备接着学，在这边保存备份，到那边读取。</p><h2>这台设备</h2><div class="card row"><span class="grow">锁上以后，再打开要重新输入密码。学习进度会保留。</span><button class="btn" id="lk">锁上网站</button></div>' : ''}<h2>资料来源</h2><p class="sub">词条整理参考 JMdict（EDRDG，CC BY-SA 4.0）；JLPT 级别、声调和部分中文释义取自 egg-rolls 的 JLPT 词表；分词和注音用 UniDic。剧情导读、短文、语法说明、译文和其余中文释义由 Claude 编写。台词版权归原作者，仅供个人学习。</p>`;
+    const b = (id, k, f = x => x) => $('#' + id).onchange = e => { s[k] = f(e.target.value); save(); applySet(); }; b('th', 'theme'); b('fu', 'fu'); b('fs', 'fs', Number); b('rt', 'rate', Number);
+    if (WA2.lock) $('#lk').onclick = WA2.lock;
+    $('#ex').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(st)], { type: 'application/json' })); a.download = 'WA2日语课-进度备份.json'; a.click(); };
+    $('#im').onchange = async e => { try { const o = migrate(JSON.parse(await e.target.files[0].text())); if (!o.srs || !o.done) throw 0; if (!confirm('用备份覆盖当前进度？')) return; st = { ...st, ...o }; save(); applySet(); toast('已读取备份'); P.settings(); } catch (x) { toast('这个文件不是进度备份'); } };
+    $('#cl').onclick = () => { if (confirm('清空全部学习进度和复习本？此操作不能撤销。')) { st.done = {}; st.step = {}; st.srs = {}; st.score = {}; save(); toast('已清空'); } };
+  };
+  function route() {
+    const [, p = '', a, b] = location.hash.split('/'); WA2.keys = null; pop.hidden = true; if (synth) synth.cancel();
+    $$('[data-nav]').forEach(x => x.classList.toggle('on', x.dataset.nav === (p === 'd' ? '' : p))); (P[p] || P[''])(a, b); scrollTo(0, 0);
+  }
+  WA2.start = () => { if (!WA2.lessons || !WA2.vocab || !WA2.grammar || !WA2.story) { app.innerHTML = '<p class="empty">数据没有载入。请确认 data 文件夹和 index.html 在一起。</p>'; return; } applySet(); due(); addEventListener('hashchange', route); route(); };
+  matchMedia('(prefers-color-scheme:dark)').addEventListener('change', applySet);
+  WA2.test = { makeQuiz, dueList, st: () => st, load };
+})();
