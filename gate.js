@@ -10,10 +10,14 @@
   });
   if (matchMedia('(prefers-color-scheme:dark)').matches) document.documentElement.dataset.theme = 'dark';
   let lock, key;
-  async function open(name) {
-    const r = await fetch(`data/${name}.bin?v=${lock.ver}`); if (!r.ok) throw new Error('net');
+  async function raw(name, v) {
+    const r = await fetch(`data/${name}.bin?v=${v}`); if (!r.ok) throw new Error('net');
     const b = new Uint8Array(await r.arrayBuffer());
     const z = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: new TextEncoder().encode(name) }, key, b.slice(12));
+    return z;
+  }
+  async function open(name) {
+    const z = await raw(name, lock.ver);
     return JSON.parse(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
   }
   async function unwrap(pw) {
@@ -26,6 +30,15 @@
     app.innerHTML = '<p class="empty">正在载入……</p>';
     Object.assign(WA2, await open('core'));
     WA2.getLesson = async n => { WA2.L(n, await open(String(n).padStart(3, '0'))); };
+    /* 原声：每课时一个包，点到才下载；最多留 6 包在内存里 */
+    if (WA2.voiceVer) {
+      const packs = new Map(); WA2.voice = 1;
+      WA2.clip = async f => {
+        const [n, i] = f.split('-'); let p = packs.get(n);
+        if (!p) { p = raw('v' + n, WA2.voiceVer[n]).then(z => { const h = new DataView(z).getUint32(0), L = JSON.parse(new TextDecoder().decode(new Uint8Array(z, 4, h))); let o = 4 + h; return L.map(s => { const u = URL.createObjectURL(new Blob([new Uint8Array(z, o, s)], { type: 'audio/mpeg' })); o += s; return u; }); }); packs.set(n, p); p.catch(() => packs.delete(n)); if (packs.size > 6) { const [k, q] = packs.entries().next().value; packs.delete(k); q.then(a => a.forEach(u => URL.revokeObjectURL(u)), () => { }); } }
+        return (await p)[+i];
+      };
+    }
     WA2.lock = async () => { try { await db(s => s.delete('key')); } catch (e) { } location.hash = ''; location.reload(); };
     nav.hidden = false; WA2.start();
   }

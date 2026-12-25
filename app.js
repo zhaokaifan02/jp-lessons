@@ -10,7 +10,7 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
   const DAYMS = 864e5, KAN = /[一-龯々〆ヶ]/;
   /* ---------- 存储 ---------- */
   const KEY = 'wa2-study';
-  let st = { v: 2, done: {}, step: {}, srs: {}, score: {}, set: { fu: 'on', theme: '', rate: 0.9, fs: 19 } };
+  let st = { v: 2, done: {}, step: {}, srs: {}, score: {}, set: { fu: 'on', theme: '', rate: 0.9, vr: 1, fs: 19 } };
   /* 旧版 80 课时的进度换算成 160 课时：第 n 篇 → 上、下两课时；第 r 次复习 → 两次复习。复习本按词保存，不用换 */
   const migrate = o => {
     if (!o || o.v === 2) return o; const mv = m => { const r = {}; for (const [k, x] of Object.entries(m || {})) { const d = +k; if (d % 5 === 0) { r[d * 2 - 5] = x; r[d * 2] = x; } else { const n = d - Math.floor(d / 5); for (const q of [2 * n - 1, 2 * n]) r[q + Math.floor((q - 1) / 4)] = x && typeof x === 'object' ? { ...x } : x; } } return r; };
@@ -61,7 +61,24 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
     if (!voice) return toast('系统里没有日语语音。Windows：设置 → 时间和语言 → 语音 → 添加语音 → 日语');
     synth.cancel(); const u = new SpeechSynthesisUtterance(t.replace(/[「」『』…]/g, ' ')); u.voice = voice; u.lang = 'ja-JP'; u.rate = +st.set.rate; synth.speak(u);
   }
-  const spk = t => `<button class="ico" data-say="${esc(t)}" title="朗读" aria-label="朗读">▶</button>`;
+  const spk = (t, au) => au && WA2.voice ? `<button class="ico au" data-say="${esc(t)}" data-au="${au.join(',')}" title="播放原声" aria-label="播放原声">▶</button>` : `<button class="ico" data-say="${esc(t)}" title="朗读" aria-label="朗读">▶</button>`;
+  /* 原声：一句可能有几段，依次播放；chain 打开时接着放下一句 */
+  const aud = new Audio(); let playing = null, chain = false, turn = 0;
+  function stopAu() { turn++; aud.pause(); chain = false; if (playing) playing.classList.remove('on'); playing = null; const c = $('#lian'); if (c) { c.classList.remove('on'); c.textContent = '连续播放'; } }
+  const HUSH = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='; let free = false;
+  async function playAu(b) {
+    const me = ++turn; aud.pause(); if (WA2.clip && !free) { free = true; aud.src = HUSH; aud.play().catch(() => { }); } /* 手机浏览器要求在点击的当下先放一次 */ if (synth) synth.cancel(); if (playing) playing.classList.remove('on'); playing = b; b.classList.add('on');
+    for (const f of b.dataset.au.split(',')) {
+      let src = WA2.voice + f + '.ogg'; if (WA2.clip) try { src = await WA2.clip(f); } catch (e) { src = ''; } if (me !== turn) return;
+      const ok = src && await new Promise(r => { aud.onended = () => r(true); aud.onerror = () => r(false); aud.src = src; aud.playbackRate = +st.set.vr || 1; aud.play().catch(() => r(false)); });
+      if (me !== turn) return; if (!ok) { stopAu(); return toast(WA2.clip ? '这句原声没有载入，请检查网络后再点一次' : '这句原声没有播出来，请确认“语音”文件夹还在'); }
+    }
+    b.classList.remove('on'); playing = null; if (!chain) return;
+    const all = $$('#txt .au'), n = all[all.indexOf(b) + 1] || ($('#mr') && !$('#mr').hidden && ($('#mr').click(), $$('#txt .au')[all.length]));
+    if (n) { n.closest('.ln').scrollIntoView({ block: 'center' }); playAu(n); } else stopAu();
+  }
+  const lian = () => WA2.voice ? '<button class="btn" id="lian">连续播放</button>' : '';
+  function wireLian() { const b = $('#lian'); if (b) b.onclick = () => { if (chain) return stopAu(); const all = $$('#txt .au'), n = all.find(x => x.getBoundingClientRect().bottom > 90) || all[0]; if (!n) return; chain = true; b.classList.add('on'); b.textContent = '停止'; playAu(n); }; }
   /* ---------- 注音与课文 ---------- */
   function ruby(s, r, ez) {
     if (!r || !KAN.test(s)) return esc(s);
@@ -74,7 +91,7 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
   const toks = (tk, core) => tk.map(t => typeof t === 'string' ? esc(t) : t.length < 3 ? ruby(t[0], t[1]) :
     `<span class="tk${core && core.has(t[2]) ? ' core' : ''}" data-v="${t[2]}">${ruby(t[0], t[1], /N[345]/.test((V(t[2]) || [])[3]))}</span>`).join('');
   const plain = tk => tk.map(t => typeof t === 'string' ? t : t[0]).join('');
-  const line = (r, core, zh) => `<div class="ln${r[1] ? '' : ' nar'}"><span class="sp" lang="ja">${esc(r[1])}</span><span class="jp" lang="ja">${toks(r[2], core)}</span>${spk(plain(r[2]))}${zh ? `<span class="zh">${esc(zh)}</span>` : ''}</div>`;
+  const line = (r, core, zh) => `<div class="ln${r[1] ? '' : ' nar'}"><span class="sp" lang="ja">${esc(r[1])}</span><span class="jp" lang="ja">${toks(r[2], core)}</span>${spk(plain(r[2]), r[4])}${zh ? `<span class="zh">${esc(zh)}</span>` : ''}</div>`;
   const rowOf = (d, id) => { let a = 0, b = d.rows.length - 1; while (a <= b) { const m = a + b >> 1; if (d.rows[m][0] === id) return d.rows[m]; d.rows[m][0] < id ? a = m + 1 : b = m - 1; } };
   async function sentence(i) { const v = V(i); try { const d = await load(v[10]); const r = rowOf(d, v[9]); return r ? { r, n: v[10] } : null; } catch (e) { return null; } }
   const markWord = (r, i) => {
@@ -91,11 +108,12 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
     const t = e.target.closest('[data-say],[data-ex],[data-add],[data-v]');
     if (!e.target.closest('#pop') && !(t && t.dataset.v)) pop.hidden = true;
     if (!t) { const l = e.target.closest('.zhoff .ln,.jpoff .ln'); if (l) l.classList.toggle('sh'); return; }
-    if (t.dataset.say !== undefined) return say(t.dataset.say);
+    if (t.dataset.au) { if (t === playing) return stopAu(); return playAu(t); }
+    if (t.dataset.say !== undefined) { stopAu(); return say(t.dataset.say); }
     if (t.dataset.add !== undefined) { const on = addCard(+t.dataset.add); $$(`[data-add="${t.dataset.add}"]`).forEach(b => b.classList.toggle('on', on)); return toast(on ? '已加入复习本' : '已移出复习本'); }
     if (t.dataset.ex !== undefined) {
       const i = +t.dataset.ex, w = t.closest('.wd'), old = $('.ex', w); if (old) return old.remove();
-      const s = await sentence(i); if (!$('.ex', w)) w.insertAdjacentHTML('beforeend', `<div class="ex">${s ? `<span lang="ja">${s.r[1] ? esc(s.r[1]) + '：' : ''}${markWord(s.r, i)}</span> <small>第 ${dayOf(s.n)} 课时</small>` : '没有找到例句'}</div>`); return;
+      const s = await sentence(i); if (!$('.ex', w)) w.insertAdjacentHTML('beforeend', `<div class="ex">${s ? `<span lang="ja">${s.r[1] ? esc(s.r[1]) + '：' : ''}${markWord(s.r, i)}</span>${s.r[4] ? spk(plain(s.r[2]), s.r[4]) : ''} <small>第 ${dayOf(s.n)} 课时</small>` : '没有找到例句'}</div>`); return;
     }
     showPop(+t.dataset.v, t);
   });
@@ -114,8 +132,8 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
       if (!q.length) { WA2.keys = null; el.innerHTML = `<div class="flash card" style="text-align:center"><h2 style="margin-top:0">这一组学完了</h2><p>共 ${total} 个词，其中 ${again.size} 个忘过。到期后会出现在“复习”里。</p><button class="btn pri" id="end">返回</button></div>`; $('#end', el).onclick = onEnd; return; }
       const i = q[0], v = V(i); open = false;
       el.innerHTML = `<div class="flash"><div class="row sub" style="margin-bottom:8px"><span class="grow">${esc(title)}</span><span>${done} / ${total}</span><button class="ico" id="quit">结束</button></div><div class="bar"><i style="width:${done / total * 100}%"></i></div><div class="card face" id="face" style="margin-top:12px"><div>${lvTag(v[3])}</div><div class="big" lang="ja">${esc(v[0])}</div><div id="back" hidden><div class="kana" lang="ja">${esc(kana(v))} ${esc(v[6])}</div><div class="mean">${mean(v)}</div></div><div class="sent" lang="ja" id="sent"></div></div><div class="acts" id="acts"><button class="btn pri" style="grid-column:1/-1" id="flip">显示答案（空格）</button></div></div>`;
-      sentence(i).then(s => { if (q[0] === i && s && $('#sent', el)) $('#sent', el).innerHTML = markWord(s.r, i); });
-      $('#face', el).onclick = flip; $('#flip', el).onclick = flip; $('#quit', el).onclick = () => { WA2.keys = null; onEnd(); };
+      sentence(i).then(s => { if (q[0] === i && s && $('#sent', el)) $('#sent', el).innerHTML = markWord(s.r, i) + (s.r[4] && WA2.voice ? spk(plain(s.r[2]), s.r[4]) : ''); });
+      $('#face', el).onclick = e => { if (!e.target.closest('button')) flip(); }; $('#flip', el).onclick = flip; $('#quit', el).onclick = () => { WA2.keys = null; onEnd(); };
     };
     const flip = () => {
       if (open) return; open = true; $('#back', el).hidden = false; if (voice) say(V(q[0])[0]);
@@ -169,7 +187,7 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
   }
   /* ---------- 语法 ---------- */
   const hl = (t, m) => { const i = m ? t.indexOf(m) : -1; return i < 0 ? esc(t) : esc(t.slice(0, i)) + `<mark>${esc(m)}</mark>` + esc(t.slice(i + m.length)); };
-  const gram = (G, n) => `<article class="card gr"><div class="row"><h3 class="grow" lang="ja">${esc(G.t)}</h3><span class="lv ${G.lv}">${G.lv}</span></div><div class="m hid">${esc(G.m)}</div><dl class="hid"><dt>接续</dt><dd lang="ja">${esc(G.c)}</dd><dt>用法</dt><dd>${esc(G.u)}</dd></dl><ul class="exs">${G.x.map(x => `<li><div class="j" lang="ja">${x[1] ? `<small class="sub">${esc(x[1])}：</small>` : ''}${hl(x[2], x[4])}${spk(x[2])}</div><div class="z hid">${esc(x[3])}　<small>${x[0] === n ? '本课台词' : `第 ${dayOf(x[0])} 课时的台词`}</small></div></li>`).join('')}<li class="own"><div class="j" lang="ja">${esc(G.ej)}${spk(G.ej)}</div><div class="z hid">${esc(G.ez)}　<small>自编例句</small></div></li></ul></article>`;
+  const gram = (G, n) => `<article class="card gr"><div class="row"><h3 class="grow" lang="ja">${esc(G.t)}</h3><span class="lv ${G.lv}">${G.lv}</span></div><div class="m hid">${esc(G.m)}</div><dl class="hid"><dt>接续</dt><dd lang="ja">${esc(G.c)}</dd><dt>用法</dt><dd>${esc(G.u)}</dd></dl><ul class="exs">${G.x.map(x => `<li><div class="j" lang="ja">${x[1] ? `<small class="sub">${esc(x[1])}：</small>` : ''}${hl(x[2], x[4])}${spk(x[2], x[5])}</div><div class="z hid">${esc(x[3])}　<small>${x[0] === n ? '本课台词' : `第 ${dayOf(x[0])} 课时的台词`}</small></div></li>`).join('')}<li class="own"><div class="j" lang="ja">${esc(G.ej)}${spk(G.ej)}</div><div class="z hid">${esc(G.ez)}　<small>自编例句</small></div></li></ul></article>`;
   /* ---------- 进度 ---------- */
   function mark(d, s) { (st.step[d] ||= {})[s] = 1; save(); const t = $(`.tabs a[data-t="${s}"]`); if (t) t.classList.add('ok'); }
   function finish(d) { st.done[d] = now(); save(); toast(`第 ${d} 课时完成`); location.hash = d < DAYS ? `#/d/${d + 1}` : '#/'; }
@@ -224,10 +242,10 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
       sec.innerHTML = '<p class="empty">正在载入……</p>'; let h = '';
       try { for (const n of ns) { const L = WA2.lessons[n - 1], R = []; for (const [q, id, z] of L.rd) R.push([rowOf(await load(q), id), z]); h += `<div class="card">${rev ? `<h3 style="margin-top:0" lang="ja">${esc(L.t)}</h3>` : ''}${R.map(([r, z]) => line(r, coreSet, z)).join('')}${L.note ? `<div class="note">${esc(L.note)}</div>` : ''}</div>`; } } catch (e) { return fail(); }
       if (location.hash !== `#/d/${d}/read`) return;
-      sec.innerHTML = tools(rev ? 'jp' : 'zh') + `<div id="txt"${rev ? ' class="jpoff"' : ''}>${h}</div>`; wire();
+      sec.innerHTML = tools(rev ? 'jp' : 'zh') + lian() + `<div id="txt"${rev ? ' class="jpoff"' : ''}>${h}</div>`; wire(); wireLian();
     } else if (tab === 'full') {
       sec.innerHTML = '<p class="empty">正在载入……</p>'; let D; try { D = await load(ns[0]); } catch (e) { return fail(); } if (location.hash !== `#/d/${d}/full`) return;
-      sec.innerHTML = tools() + '<p class="sub">点任何一个词查释义；带下划线的是这一篇（上、下两课时）的核心词。全文没有逐句翻译。亲密场面已略去，用“略”标出。</p><div class="card" id="txt"></div><button class="btn" id="mr"></button>'; wire(); let n = 0; const S = 120;
+      sec.innerHTML = tools() + (WA2.clip ? '' : lian()) + '<p class="sub">点任何一个词查释义；带下划线的是这一篇（上、下两课时）的核心词。全文没有逐句翻译。亲密场面已略去，用“略”标出。</p><div class="card" id="txt"></div><button class="btn" id="mr"></button>'; wire(); wireLian(); let n = 0; const S = 120;
       const more = () => { $('#txt').insertAdjacentHTML('beforeend', D.rows.slice(n, n + S).map(r => (r[3] === 1 ? '<div class="brk">＊　＊　＊</div>' : r[3] === 2 ? '<div class="brk">（略）</div>' : '') + line(r, coreSet)).join('')); n += S; $('#mr').hidden = n >= D.rows.length; $('#mr').textContent = `继续（${Math.min(n, D.rows.length)} / ${D.rows.length} 行）`; }; $('#mr').onclick = more; more();
     } else quiz(sec, d, ns, rev ? 30 : 15);
   };
@@ -257,16 +275,16 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
   P.basics = () => { const g = {}; WA2.basics.forEach(b => (g[b[0]] ||= []).push(b)); app.innerHTML = `<h1>基础速查</h1><p class="sub">N5–N4 的变形和基本句型，忘了时回来查。课程正文从 N3 以上讲起。</p>` + Object.entries(g).map(([k, r]) => `<h2>${esc(k)}</h2><div class="scroll"><table><tr><th>形式</th><th>变化或意思</th><th>例</th><th>说明</th></tr>${r.map(b => `<tr><td lang="ja"><b>${esc(b[1])}</b></td><td lang="ja">${esc(b[2])}</td><td lang="ja">${esc(b[3])}</td><td>${esc(b[4])}</td></tr>`).join('')}</table></div>`).join(''); };
   P.settings = () => {
     const s = st.set, sel = (id, v, o) => `<select class="field" id="${id}">${o.map(x => `<option value="${x[0]}"${String(v) === String(x[0]) ? ' selected' : ''}>${x[1]}</option>`).join('')}</select>`;
-    app.innerHTML = `<h1>设置</h1><div class="card"><div class="set"><label for="th">外观</label>${sel('th', s.theme, [['', '跟随系统'], ['light', '浅色'], ['dark', '深色']])}</div><div class="set"><label for="fu">课文注音</label>${sel('fu', s.fu, [['on', '全部'], ['hard', '只标 N2 以上'], ['off', '隐藏']])}</div><div class="set"><label for="fs">课文字号</label>${sel('fs', s.fs, [[17, '小'], [19, '中'], [22, '大'], [25, '特大']])}</div><div class="set"><label for="rt">朗读速度</label>${sel('rt', s.rate, [[.6, '很慢'], [.75, '慢'], [.9, '稍慢'], [1, '正常']])}</div><div class="set"><span>日语语音<br><small class="sub">${voice ? esc(voice.name) : '没有找到。Windows：设置 → 时间和语言 → 语音 → 添加语音 → 日语，装好后重新打开浏览器'}</small></span>${spk('届かない恋をしていても')}</div></div>
+    app.innerHTML = `<h1>设置</h1><div class="card"><div class="set"><label for="th">外观</label>${sel('th', s.theme, [['', '跟随系统'], ['light', '浅色'], ['dark', '深色']])}</div><div class="set"><label for="fu">课文注音</label>${sel('fu', s.fu, [['on', '全部'], ['hard', '只标 N2 以上'], ['off', '隐藏']])}</div><div class="set"><label for="fs">课文字号</label>${sel('fs', s.fs, [[17, '小'], [19, '中'], [22, '大'], [25, '特大']])}</div><div class="set"><label for="rt">朗读速度</label>${sel('rt', s.rate, [[.6, '很慢'], [.75, '慢'], [.9, '稍慢'], [1, '正常']])}</div>${WA2.voice ? `<div class="set"><label for="vr">原声速度</label>${sel('vr', s.vr, [[.75, '慢'], [.9, '稍慢'], [1, '原速'], [1.25, '稍快']])}</div>` : ''}<div class="set"><span>日语语音<br><small class="sub">${voice ? esc(voice.name) : '没有找到。Windows：设置 → 时间和语言 → 语音 → 添加语音 → 日语，装好后重新打开浏览器'}</small></span>${spk('届かない恋をしていても')}</div></div>
     <h2>备份进度</h2><div class="card"><p>进度只存在这个浏览器里。清理浏览器数据、换浏览器或移动文件夹之前，先保存一份备份。</p><div class="row"><button class="btn pri" id="ex">保存备份文件</button><label class="btn">读取备份文件<input type="file" id="im" accept=".json" hidden></label><button class="btn" id="cl">清空全部进度</button></div></div>${WA2.lock ? '<p class="sub">手机和电脑的进度各存各的。要换设备接着学，在这边保存备份，到那边读取。</p><h2>这台设备</h2><div class="card row"><span class="grow">锁上以后，再打开要重新输入密码。学习进度会保留。</span><button class="btn" id="lk">锁上网站</button></div>' : ''}<h2>资料来源</h2><p class="sub">词条整理参考 JMdict（EDRDG，CC BY-SA 4.0）；JLPT 级别、声调和部分中文释义取自 egg-rolls 的 JLPT 词表；分词和注音用 UniDic。剧情导读、短文、语法说明、译文和其余中文释义由 Claude 编写。台词版权归原作者，仅供个人学习。</p>`;
-    const b = (id, k, f = x => x) => $('#' + id).onchange = e => { s[k] = f(e.target.value); save(); applySet(); }; b('th', 'theme'); b('fu', 'fu'); b('fs', 'fs', Number); b('rt', 'rate', Number);
+    const b = (id, k, f = x => x) => $('#' + id).onchange = e => { s[k] = f(e.target.value); save(); applySet(); }; b('th', 'theme'); b('fu', 'fu'); b('fs', 'fs', Number); b('rt', 'rate', Number); if (WA2.voice) b('vr', 'vr', Number);
     if (WA2.lock) $('#lk').onclick = WA2.lock;
     $('#ex').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(st)], { type: 'application/json' })); a.download = 'WA2日语课-进度备份.json'; a.click(); };
     $('#im').onchange = async e => { try { const o = migrate(JSON.parse(await e.target.files[0].text())); if (!o.srs || !o.done) throw 0; if (!confirm('用备份覆盖当前进度？')) return; st = { ...st, ...o }; save(); applySet(); toast('已读取备份'); P.settings(); } catch (x) { toast('这个文件不是进度备份'); } };
     $('#cl').onclick = () => { if (confirm('清空全部学习进度和复习本？此操作不能撤销。')) { st.done = {}; st.step = {}; st.srs = {}; st.score = {}; save(); toast('已清空'); } };
   };
   function route() {
-    const [, p = '', a, b] = location.hash.split('/'); WA2.keys = null; pop.hidden = true; if (synth) synth.cancel();
+    const [, p = '', a, b] = location.hash.split('/'); WA2.keys = null; pop.hidden = true; stopAu(); if (synth) synth.cancel();
     $$('[data-nav]').forEach(x => x.classList.toggle('on', x.dataset.nav === (p === 'd' ? '' : p))); (P[p] || P[''])(a, b); scrollTo(0, 0);
   }
   WA2.start = () => { if (!WA2.lessons || !WA2.vocab || !WA2.grammar || !WA2.story) { app.innerHTML = '<p class="empty">数据没有载入。请确认 data 文件夹和 index.html 在一起。</p>'; return; } applySet(); due(); addEventListener('hashchange', route); route(); };
