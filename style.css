@@ -111,3 +111,16 @@ textarea{width:100%;min-height:90px}
 @media(prefers-reduced-motion:no-preference){.btn,.day{transition:border-color .12s}}
 .ico.au{color:var(--main)}.ico.au.on{color:var(--warm)}
 #lian{margin-bottom:12px}
+/* exercises */
+.gr dd.warn{color:var(--warm)}
+.xh{margin:-4px 0 14px;line-height:1.6}.xh [lang=ja]{font-weight:600}
+.xq{padding:16px 0 18px;border-bottom:1px solid var(--line)}.xs{display:flex;gap:12px;align-items:baseline;margin-bottom:10px}.xs .jp{flex:1;min-width:0;line-height:1.95}
+.xn{flex:none;min-width:26px;height:26px;border-radius:6px;background:var(--main-soft);color:var(--main);display:inline-grid;place-items:center;font-size:14px}
+.opts.col{grid-template-columns:1fr}.gap{white-space:nowrap;color:var(--main)}
+.slot{display:inline-block;min-width:3.4em;margin:0 .25em;border-bottom:2px solid var(--ink);text-align:center;line-height:1.3}
+.box{padding:1px 1em;border:1.5px solid var(--main);color:var(--main);font-weight:600;line-height:1.45;margin:0 .2em;border-radius:3px}
+mark.fil{background:var(--ok-soft);color:var(--ok);font-weight:600}
+.xe{margin-top:12px;padding:10px 14px;background:var(--soft);border-radius:8px}.xe .y{color:var(--ok)}.xe .n{color:var(--bad)}.xe .jp{margin-top:6px;line-height:1.9}
+.xp .jp{margin:0 0 8px}.xp .jp:last-child{margin:0}.xz{margin:16px 0 0}.xz summary{cursor:pointer;color:var(--main)}.xz p{margin:8px 0 0}
+.xno rt{visibility:hidden}.xno ruby:hover rt{visibility:visible}.xfu rt{visibility:visible!important}
+.xbar{position:sticky;bottom:0;z-index:10;display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 16px;margin-top:20px}
