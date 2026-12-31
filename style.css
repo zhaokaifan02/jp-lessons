@@ -48,7 +48,7 @@ p{margin:0 0 12px}.sub{color:var(--sub);font-size:14px}.empty{color:var(--sub);p
 .tabs a.ok::after{content:" ✓";color:var(--ok)}
 /* level tag */
 .lv{display:inline-block;font-size:12px;line-height:1.5;padding:0 7px;border-radius:5px;background:var(--soft);color:var(--sub);white-space:nowrap}
-.lv.N1{background:var(--bad-soft);color:var(--bad)}.lv.N2{background:var(--main-soft);color:var(--main)}.lv.N3{background:var(--ok-soft);color:var(--ok)}.lv.文学,.lv.口语{background:var(--warm-soft);color:var(--warm)}
+.lv.N1{background:var(--bad-soft);color:var(--bad)}.lv.N2{background:var(--main-soft);color:var(--main)}.lv.N3{background:var(--ok-soft);color:var(--ok)}.lv.文学,.lv.口语,.lv.N4{background:var(--warm-soft);color:var(--warm)}
 /* word list */
 .words{background:var(--card);border:1px solid var(--line);border-radius:12px}
 .wd{display:grid;grid-template-columns:minmax(150px,1.1fr) 2fr auto;gap:4px 16px;padding:10px 16px;border-bottom:1px solid var(--line);align-items:baseline}
@@ -124,3 +124,5 @@ mark.fil{background:var(--ok-soft);color:var(--ok);font-weight:600}
 .xp .jp{margin:0 0 8px}.xp .jp:last-child{margin:0}.xz{margin:16px 0 0}.xz summary{cursor:pointer;color:var(--main)}.xz p{margin:8px 0 0}
 .xno rt{visibility:hidden}.xno ruby:hover rt{visibility:visible}.xfu rt{visibility:visible!important}
 .xbar{position:sticky;bottom:0;z-index:10;display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 16px;margin-top:20px}
+
+.row>input.field.grow{min-width:200px}

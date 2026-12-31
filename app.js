@@ -189,6 +189,16 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
      st.ex[d]：a 每题选了第几项，g 是否已交卷，lk 重做错题时保留的题，s 最近一次整卷的正确率，w 还没改正的题 */
   const xt = (t, f) => t.map(x => typeof x === 'number' ? f(x) : toks([x])).join('');
   const items = d => { const E = WA2.ex[isRev(d) ? 'R' + d / 5 : newNo(d)], q = E.q.map(x => ({ k: 'q', o: x[1], r: x[2], x: x[3], e: x })); return [E, isRev(d) ? [...E.b.map((x, i) => ({ k: 'b', n: i + 1, o: x[0], r: x[1], x: x[2], e: x })), ...q] : [...E.f.map(x => ({ k: 'f', o: x[1], r: x[2], x: x[3], e: x })), ...E.s.map(x => ({ k: 's', o: x[1], r: x[2], x: x[6], e: x })), ...q]]; };
+  /* 语法选择题增加后，新题插在第 3 题后面。旧的作答往后挪，答过的保留，只剩新题要做 */
+  function fixEx() {
+    if (st.xv) return; st.xv = 1;
+    for (const d in st.ex) {
+      const S = st.ex[d], k = isRev(+d) ? 0 : WA2.ex[newNo(+d)].f.length - 3, mv = i => i < 3 ? i : i + k; if (!k || !S.a) continue;
+      if (S.g) S.lk = [0, 1, 2, 3, 4, 5, 6]; while (S.a.length < 7) S.a.push(null);
+      S.a.splice(3, 0, ...Array(k).fill(null)); S.lk = (S.lk || []).map(mv); if (S.w) S.w = S.w.map(mv); S.g = 0;
+    }
+    save();
+  }
   function exam(el, d) {
     const [E, Q] = items(d), rev = isRev(d), S = st.ex[d] ||= { a: [], g: 0, lk: [] }, N = Q.length;
     const seen = i => S.g || S.lk.includes(i), good = i => S.a[i] === Q[i].r, left = () => Q.filter((q, i) => S.a[i] === undefined || S.a[i] === null).length;
@@ -202,7 +212,7 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
     const text = (ps, f) => `<div class="card xp" lang="ja">${ps.map(p => `<p class="jp">${xt(p, f)}</p>`).join('')}</div>`;
     const draw = () => {
       const ok = Q.filter((q, i) => good(i)).length, names = { f: '语法选择', s: '排序', b: '完形填空', q: '阅读' };
-      el.innerHTML = `${S.g ? `<div class="card" id="res"><h2 style="margin-top:0">答对 ${ok} / ${N}（${Math.round(ok / N * 100)}%）</h2><p>${[...new Set(Q.map(q => q.k))].map(k => `${names[k]} ${Q.filter((q, i) => q.k === k && good(i)).length} / ${Q.filter(q => q.k === k).length}`).join('　')}</p><div class="row">${ok < N ? '<button class="btn pri" id="xw">只重做错题</button>' : ''}<button class="btn" id="xa">全部重做</button></div></div>` : `<p class="sub">${rev ? '复习卷：一篇完形填空、一篇阅读' : '语法 3 题、排序 2 题、阅读 2 题'}，共 ${N} 题。全部做完再交卷，交卷后显示解析和译文。</p>`}
+      el.innerHTML = `${S.g ? `<div class="card" id="res"><h2 style="margin-top:0">答对 ${ok} / ${N}（${Math.round(ok / N * 100)}%）</h2><p>${[...new Set(Q.map(q => q.k))].map(k => `${names[k]} ${Q.filter((q, i) => q.k === k && good(i)).length} / ${Q.filter(q => q.k === k).length}`).join('　')}</p><div class="row">${ok < N ? '<button class="btn pri" id="xw">只重做错题</button>' : ''}<button class="btn" id="xa">全部重做</button></div></div>` : `<p class="sub">${rev ? '复习卷：一篇完形填空、一篇阅读' : `语法 ${E.f.length} 题、排序 2 题、阅读 2 题`}，共 ${N} 题。全部做完再交卷，交卷后显示解析和译文。</p>`}
       <div class="row"><button class="btn${st.set.xf ? ' on' : ''}" id="xf" aria-pressed="${!!st.set.xf}">显示注音</button><span class="sub">真正的考卷没有注音。点文中的词可以查释义。</span></div><div id="paper" class="${st.set.xf ? 'xfu' : 'xno'}">` + (rev ?
         head(1, '次の文章を読んで、1から4の中に入る最もよいものを、1・2・3・4から一つ選びなさい。', '通读全文，选出每个空格里最合适的表达。') + text([E.c], n => seen(n - 1) ? `<mark class="fil">${esc(Q[n - 1].o[Q[n - 1].r])}</mark>` : `<span class="box">${n}</span>`) + part('b') + zh(E.ct) +
         head(2, '次の文章を読んで、質問に答えなさい。答えは、1・2・3・4から最もよいものを一つ選びなさい。', '读文章，回答问题。') + text(E.p) + part('q') + zh(E.t) :
@@ -221,7 +231,7 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
   }
   /* ---------- 语法 ---------- */
   const hl = (t, m) => { const i = m ? t.indexOf(m) : -1; return i < 0 ? esc(t) : esc(t.slice(0, i)) + `<mark>${esc(m)}</mark>` + esc(t.slice(i + m.length)); };
-  const gram = (G, n) => `<article class="card gr"><div class="row"><h3 class="grow" lang="ja">${esc(G.t)}</h3><span class="lv ${G.lv}">${G.lv}</span></div><div class="m hid">${esc(G.m)}</div><dl class="hid"><dt>接续</dt><dd lang="ja">${esc(G.c)}</dd><dt>用法</dt><dd>${esc(G.u)}</dd>${G.d ? `<dt>辨析</dt><dd>${esc(G.d)}</dd>` : ''}${G.w ? `<dt>易错</dt><dd class="warn">${esc(G.w)}</dd>` : ''}</dl><ul class="exs">${G.x.map(x => `<li><div class="j" lang="ja">${x[1] ? `<small class="sub">${esc(x[1])}：</small>` : ''}${hl(x[2], x[4])}${spk(x[2], x[5])}</div><div class="z hid">${esc(x[3])}　<small>${x[0] === n ? '本课台词' : `第 ${dayOf(x[0])} 课时的台词`}</small></div></li>`).join('')}${[[G.ej, G.ez], G.e2].map(e => `<li class="own"><div class="j" lang="ja">${esc(e[0])}${spk(e[0])}</div><div class="z hid">${esc(e[1])}　<small>自编例句</small></div></li>`).join('')}</ul></article>`;
+  const gram = (G, n) => `<article class="card gr"><div class="row"><h3 class="grow" lang="ja">${esc(G.t)}</h3><span class="lv ${G.lv}">${G.lv}</span></div><div class="m hid">${esc(G.m)}</div><dl class="hid"><dt>接续</dt><dd lang="ja">${esc(G.c)}</dd><dt>用法</dt><dd>${esc(G.u)}</dd>${G.d ? `<dt>辨析</dt><dd>${esc(G.d)}</dd>` : ''}${G.w ? `<dt>易错</dt><dd class="warn">${esc(G.w)}</dd>` : ''}</dl><ul class="exs">${G.x.map(x => `<li><div class="j" lang="ja">${x[1] ? `<small class="sub">${esc(x[1])}：</small>` : ''}${hl(x[2], x[4])}${spk(x[2], x[5])}</div><div class="z hid">${esc(x[3])}　<small>${x[0] === n ? '本课台词' : `第 ${dayOf(x[0])} 课时的台词`}</small></div></li>`).join('')}${[[G.ej, G.ez], G.e2].map(e => `<li class="own"><div class="j" lang="ja">${esc(e[0])}${spk(e[0])}</div><div class="z hid">${esc(e[1])}　<small>自编例句</small></div></li>`).join('')}</ul>${G.x.length ? '' : '<p class="sub hid">游戏里没有找到合适的台词，这个语法点按 JLPT 的常见范围补充。</p>'}</article>`;
   /* ---------- 进度 ---------- */
   function mark(d, s) { (st.step[d] ||= {})[s] = 1; save(); const t = $(`.tabs a[data-t="${s}"]`); if (t) t.classList.add('ok'); }
   function finish(d) { st.done[d] = now(); save(); toast(`第 ${d} 课时完成`); location.hash = d < DAYS ? `#/d/${d + 1}` : '#/'; }
@@ -305,12 +315,12 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
   P.ex = () => {
     const D = Array.from({ length: DAYS }, (_, i) => i + 1), done = D.filter(d => (st.ex[d] || {}).s !== undefined), bad = done.filter(d => (st.ex[d].w || []).length), all = D.reduce((a, d) => a + items(d)[1].length, 0);
     const cell = d => { const S = st.ex[d] || {}, w = (S.w || []).length; return `<a class="day${S.s !== undefined ? ' done' : ''}${isRev(d) ? ' rev' : ''}" href="#/d/${d}/ex"><span class="no">${d}</span><span class="grow"><b lang="${isRev(d) ? 'zh' : 'ja'}">${esc(dayTitle(d))}</b><small>${S.s === undefined ? (S.a || []).some(x => x !== null && x !== undefined) ? '做了一部分' : '还没做' : `${S.s}%${w ? ` · ${w} 题待改正` : S.s < 100 ? ' · 错题已改正' : ''}`}</small></span></a>`; };
-    app.innerHTML = `<h1>练习</h1><p class="sub">每课时一套 JLPT 题型的语法和阅读，共 ${DAYS} 套 ${all} 题。新课每套 7 题，复习课是完形填空加阅读，每套 6 题。难度跟着课程走，从 N3 逐步到 N1。</p><div class="card row"><div class="grow"><b style="font-size:20px">做完 ${done.length} / ${DAYS} 套</b><div class="sub">${done.length ? `平均正确率 ${Math.round(done.reduce((a, d) => a + st.ex[d].s, 0) / done.length)}%` : '做完第一套后，这里会显示正确率'}</div></div></div>${bad.length ? `<h2>有错题待改正</h2><div class="days">${bad.map(cell).join('')}</div>` : ''}` +
+    app.innerHTML = `<h1>练习</h1><p class="sub">每课时一套 JLPT 题型的语法和阅读，共 ${DAYS} 套 ${all} 题。新课每套 7 到 10 题，本课每个新增语法点都有对应的一题；复习课是完形填空加阅读，每套 6 题。难度跟着课程走，从 N4、N3 逐步到 N1。</p><div class="card row"><div class="grow"><b style="font-size:20px">做完 ${done.length} / ${DAYS} 套</b><div class="sub">${done.length ? `平均正确率 ${Math.round(done.reduce((a, d) => a + st.ex[d].s, 0) / done.length)}%` : '做完第一套后，这里会显示正确率'}</div></div></div>${bad.length ? `<h2>有错题待改正</h2><div class="days">${bad.map(cell).join('')}</div>` : ''}` +
       PARTS.map(([t, a, b]) => { const end = b % 4 === 0 ? dayOf(b) + 1 : dayOf(b); let h = ''; for (let d = dayOf(a); d <= end; d++) h += cell(d); return `<h2>${t}</h2><div class="days">${h}</div>`; }).join('');
   };
   const H = { lv: '*', q: '' };
   P.grammar = () => {
-    app.innerHTML = `<h1>语法总表</h1><p class="sub">${WA2.grammar.length} 个语法点。例句标明出自第几课时；译文由 Claude 翻译。</p><div class="row" style="margin-bottom:14px"><input class="field grow" id="q" type="search" placeholder="搜语法形式或中文意思" value="${esc(H.q)}" aria-label="搜索语法">${['*', '口语', 'N3', 'N2', 'N1', '文学'].map(l => `<button class="btn" data-l="${l}">${l === '*' ? '全部' : l} <small>${l === '*' ? WA2.grammar.length : WA2.grammar.filter(g => g.lv === l).length}</small></button>`).join('')}</div><div id="gl"></div>`;
+    app.innerHTML = `<h1>语法总表</h1><p class="sub">${WA2.grammar.length} 个语法点。例句标明出自第几课时；译文由 Claude 翻译。</p><div class="row" style="margin-bottom:14px"><input class="field grow" id="q" type="search" placeholder="搜语法形式或中文意思" value="${esc(H.q)}" aria-label="搜索语法">${['*', '口语', 'N4', 'N3', 'N2', 'N1', '文学'].map(l => `<button class="btn" data-l="${l}">${l === '*' ? '全部' : l} <small>${l === '*' ? WA2.grammar.length : WA2.grammar.filter(g => g.lv === l).length}</small></button>`).join('')}</div><div id="gl"></div>`;
     const draw = () => { $$('[data-l]').forEach(b => b.classList.toggle('on', b.dataset.l === H.lv)); const q = H.q.trim(), r = WA2.grammar.filter(g => (H.lv === '*' || g.lv === H.lv) && (!q || (g.t + g.m + g.u + g.d).includes(q))); $('#gl').innerHTML = r.length ? r.map(g => `<details class="lvbox"><summary><b lang="ja">${esc(g.t)}</b>　${esc(g.m)}　<span class="lv ${g.lv}">${g.lv}</span> <small class="sub">第 ${dayOf(g.l)} 课时</small></summary></details>`).join('') : '<p class="empty">没有符合条件的语法</p>'; $$('#gl details').forEach((x, i) => x.ontoggle = () => { if (x.open && !$('.gr', x)) x.insertAdjacentHTML('beforeend', gram(r[i], 0)); }); };
     $('#q').oninput = e => { H.q = e.target.value; draw(); }; $$('[data-l]').forEach(b => b.onclick = () => { H.lv = b.dataset.l; draw(); }); draw();
   };
@@ -322,14 +332,14 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
     const b = (id, k, f = x => x) => $('#' + id).onchange = e => { s[k] = f(e.target.value); save(); applySet(); }; b('th', 'theme'); b('fu', 'fu'); b('fs', 'fs', Number); b('rt', 'rate', Number); if (WA2.voice) b('vr', 'vr', Number);
     if (WA2.lock) $('#lk').onclick = WA2.lock;
     $('#ex').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(st)], { type: 'application/json' })); a.download = 'WA2日语课-进度备份.json'; a.click(); };
-    $('#im').onchange = async e => { try { const o = migrate(JSON.parse(await e.target.files[0].text())); if (!o.srs || !o.done) throw 0; if (!confirm('用备份覆盖当前进度？')) return; st = { ...st, ex: {}, ...o }; save(); applySet(); toast('已读取备份'); P.settings(); } catch (x) { toast('这个文件不是进度备份'); } };
+    $('#im').onchange = async e => { try { const o = migrate(JSON.parse(await e.target.files[0].text())); if (!o.srs || !o.done) throw 0; if (!confirm('用备份覆盖当前进度？')) return; st = { ...st, ex: {}, xv: 0, ...o }; fixEx(); save(); applySet(); toast('已读取备份'); P.settings(); } catch (x) { toast('这个文件不是进度备份'); } };
     $('#cl').onclick = () => { if (confirm('清空全部学习进度和复习本？此操作不能撤销。')) { st.done = {}; st.step = {}; st.srs = {}; st.score = {}; st.ex = {}; save(); toast('已清空'); } };
   };
   function route() {
     const [, p = '', a, b] = location.hash.split('/'); WA2.keys = null; pop.hidden = true; stopAu(); if (synth) synth.cancel();
     $$('[data-nav]').forEach(x => x.classList.toggle('on', x.dataset.nav === (p === 'd' ? '' : p))); (P[p] || P[''])(a, b); scrollTo(0, 0);
   }
-  WA2.start = () => { if (!WA2.lessons || !WA2.vocab || !WA2.grammar || !WA2.story || !WA2.ex) { app.innerHTML = '<p class="empty">数据没有载入。请确认 data 文件夹和 index.html 在一起。</p>'; return; } applySet(); due(); addEventListener('hashchange', route); route(); };
+  WA2.start = () => { if (!WA2.lessons || !WA2.vocab || !WA2.grammar || !WA2.story || !WA2.ex) { app.innerHTML = '<p class="empty">数据没有载入。请确认 data 文件夹和 index.html 在一起。</p>'; return; } fixEx(); applySet(); due(); addEventListener('hashchange', route); route(); };
   matchMedia('(prefers-color-scheme:dark)').addEventListener('change', applySet);
   WA2.test = { makeQuiz, dueList, st: () => st, load };
 })();
