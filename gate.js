@@ -41,6 +41,11 @@
     }
     WA2.lock = async () => { try { await db(s => s.delete('key')); } catch (e) { } location.hash = ''; location.reload(); };
     nav.hidden = false; WA2.start();
+    /* 同步授权也用数据钥匙加密；没有设置过就跳过 */
+    try {
+      const r = await fetch('sync.json', { cache: 'no-store' }), j = r.ok ? await r.json() : {};
+      if (j.d && window.CompressionStream) { const b = un(j.d), z = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: new TextEncoder().encode('sync') }, key, b.slice(12)); WA2.syncOn(JSON.parse(new TextDecoder().decode(z))); }
+    } catch (e) { console.error(e); }
   }
   function ask(msg) {
     nav.hidden = true;

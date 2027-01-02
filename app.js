@@ -18,7 +18,26 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
   };
   try { const o = migrate(JSON.parse(localStorage.getItem(KEY) || 'null')); if (o) st = { ...st, ...o, set: { ...st.set, ...o.set } }; } catch (e) { }
   let warned = false;
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { if (!warned) { warned = true; toast('浏览器不允许保存进度，关闭页面后记录会丢失'); } } due(); };
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { if (!warned) { warned = true; toast('浏览器不允许保存进度，关闭页面后记录会丢失'); } } due(); if (WA2.prog.onSave) WA2.prog.onSave(); };
+  /* 给网页版的同步用（sync.js）：读出进度、写回合并后的进度。本地版不会用到 */
+  const SECT = ['done', 'step', 'srs', 'score', 'ex', 'gs', 'xs', 'ls', 'lq'];
+  let touched = false; for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = true; }, true);
+  WA2.prog = {
+    read: () => { const o = {}; for (const s of SECT) o[s] = st[s] || {}; o.ex = Object.fromEntries(Object.entries(o.ex).filter(([, x]) => x.s !== undefined || (x.a || []).some(v => v !== null && v !== undefined))); return o; },
+    tag: i => { if (i) { st.b = i; try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { return ''; } } return st.b; },
+    apply: o => {
+      const ex = st.ex, [, p = '', a, b] = location.hash.split('/'), was = JSON.stringify([ex[a], ex[a + '+']]);
+      for (const s of SECT) if (s !== 'ex') st[s] = o[s];
+      /* 打开着的练习页拿着这里的对象，所以在原处改 */
+      for (const d in ex) if (!o.ex[d]) { for (const k in ex[d]) delete ex[d][k]; Object.assign(ex[d], { a: [], g: 0, lk: [] }); }
+      for (const d in o.ex) { const x = ex[d] ||= {}; for (const k in x) delete x[k]; Object.assign(x, o.ex[d]); }
+      for (const d in st.lq) if (st.ls[d] === undefined && !lLeft(d).length) { const v = Object.values(st.lq[d]); st.ls[d] = Math.round(v.filter(Boolean).length / v.length * 100); (st.step[d] ||= {}).ls = 1; }
+      due(); const y = scrollY, busy = WA2.keys && touched || $('#quit') && touched;
+      if (!busy && (!touched || !p || p === 'settings' || b === 'ex' && was !== JSON.stringify([ex[a], ex[a + '+']]))) { route(); scrollTo(0, y); }
+    },
+    show: () => { const e = $('#sy'); if (e) e.innerHTML = syncText(); }, toast
+  };
+  const syncText = () => { const S = WA2.sync, t = x => new Date(x).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }), left = S.exp ? Math.ceil((S.exp - Date.now()) / DAYMS) : 99; return `<b${S.bad ? ' class="n"' : ''}>${esc(S.state)}</b><div class="sub">${S.at ? `上次同步：${t(S.at)}` : '这台设备还没同步过'}${left < 15 ? `<br>同步授权还有 ${Math.max(0, left)} 天到期，请重新生成令牌` : ''}</div>`; };
   function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, 3200); }
   function applySet() {
     root.dataset.fu = st.set.fu; root.style.setProperty('--fs', st.set.fs + 'px');
@@ -443,15 +462,16 @@ WA2.L = (n, d) => { WA2.cache[n] = d; };
   P.settings = () => {
     const s = st.set, sel = (id, v, o) => `<select class="field" id="${id}">${o.map(x => `<option value="${x[0]}"${String(v) === String(x[0]) ? ' selected' : ''}>${x[1]}</option>`).join('')}</select>`;
     app.innerHTML = `<h1>设置</h1><div class="card"><div class="set"><label for="th">外观</label>${sel('th', s.theme, [['', '跟随系统'], ['light', '浅色'], ['dark', '深色']])}</div><div class="set"><label for="fu">课文注音</label>${sel('fu', s.fu, [['on', '全部'], ['hard', '只标 N2 以上'], ['off', '隐藏']])}</div><div class="set"><label for="fs">课文字号</label>${sel('fs', s.fs, [[17, '小'], [19, '中'], [22, '大'], [25, '特大']])}</div><div class="set"><label for="rt">朗读速度</label>${sel('rt', s.rate, [[.6, '很慢'], [.75, '慢'], [.9, '稍慢'], [1, '正常']])}</div>${WA2.voice ? `<div class="set"><label for="vr">原声速度</label>${sel('vr', s.vr, [[.75, '慢'], [.9, '稍慢'], [1, '原速'], [1.25, '稍快']])}</div>` : ''}<div class="set"><span>日语语音<br><small class="sub">${voice ? esc(voice.name) : '没有找到。Windows：设置 → 时间和语言 → 语音 → 添加语音 → 日语，装好后重新打开浏览器'}</small></span>${spk('届かない恋をしていても')}</div></div>
-    <h2>备份进度</h2><div class="card"><p>进度只存在这个浏览器里。清理浏览器数据、换浏览器或移动文件夹之前，先保存一份备份。</p><div class="row"><button class="btn pri" id="ex">保存备份文件</button><label class="btn">读取备份文件<input type="file" id="im" accept=".json" hidden></label><button class="btn" id="cl">清空全部进度</button></div></div>${WA2.lock ? '<p class="sub">手机和电脑的进度各存各的。要换设备接着学，在这边保存备份，到那边读取。</p><h2>这台设备</h2><div class="card row"><span class="grow">锁上以后，再打开要重新输入密码。学习进度会保留。</span><button class="btn" id="lk">锁上网站</button></div>' : ''}<h2>资料来源</h2><p class="sub">词条整理参考 JMdict（EDRDG，CC BY-SA 4.0）；JLPT 级别、声调和部分中文释义取自 egg-rolls 的 JLPT 词表；分词和注音用 UniDic。剧情导读、短文、语法说明、译文和其余中文释义由 Claude 编写。练习题由 Claude 仿照 JLPT 的题型编写，不是历年真题。台词版权归原作者，仅供个人学习。</p>`;
+    ${WA2.sync ? `<h2>进度同步</h2><div class="card"><div class="row"><div class="grow" id="sy" role="status">${syncText()}</div><button class="btn" id="sn">立即同步</button></div><p class="sub">手机和电脑用同一个密码打开网站，学习记录会自动合到一起。进度加密后存在你自己的私有仓库里。外观、字号这些设置各设备分开。</p></div>` : ''}
+    <h2>备份进度</h2><div class="card"><p>${WA2.sync ? '进度已经会自动同步，也可以另外保存一份备份。' : '进度只存在这个浏览器里。清理浏览器数据、换浏览器或移动文件夹之前，先保存一份备份。'}</p><div class="row"><button class="btn pri" id="ex">保存备份文件</button><label class="btn">读取备份文件<input type="file" id="im" accept=".json" hidden></label><button class="btn" id="cl">清空全部进度</button></div></div>${WA2.lock ? (WA2.sync ? '' : '<p class="sub">手机和电脑的进度各存各的。要换设备接着学，在这边保存备份，到那边读取。</p>') + '<h2>这台设备</h2><div class="card row"><span class="grow">锁上以后，再打开要重新输入密码。学习进度会保留。</span><button class="btn" id="lk">锁上网站</button></div>' : ''}<h2>资料来源</h2><p class="sub">词条整理参考 JMdict（EDRDG，CC BY-SA 4.0）；JLPT 级别、声调和部分中文释义取自 egg-rolls 的 JLPT 词表；分词和注音用 UniDic。剧情导读、短文、语法说明、译文和其余中文释义由 Claude 编写。练习题由 Claude 仿照 JLPT 的题型编写，不是历年真题。台词版权归原作者，仅供个人学习。</p>`;
     const b = (id, k, f = x => x) => $('#' + id).onchange = e => { s[k] = f(e.target.value); save(); applySet(); }; b('th', 'theme'); b('fu', 'fu'); b('fs', 'fs', Number); b('rt', 'rate', Number); if (WA2.voice) b('vr', 'vr', Number);
-    if (WA2.lock) $('#lk').onclick = WA2.lock;
+    if (WA2.lock) $('#lk').onclick = WA2.lock; if (WA2.sync) $('#sn').onclick = WA2.sync.now;
     $('#ex').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(st)], { type: 'application/json' })); a.download = 'WA2日语课-进度备份.json'; a.click(); };
-    $('#im').onchange = async e => { try { const o = migrate(JSON.parse(await e.target.files[0].text())); if (!o.srs || !o.done) throw 0; if (!confirm('用备份覆盖当前进度？')) return; st = { ...st, ex: {}, gs: {}, xs: {}, ls: {}, lq: {}, xv: 0, rv: 0, lv: 0, ...o }; fixEx(); fixRv(); fixLs(); save(); applySet(); toast('已读取备份'); P.settings(); } catch (x) { toast('这个文件不是进度备份'); } };
-    $('#cl').onclick = () => { if (confirm('清空全部学习进度和复习本？此操作不能撤销。')) { st.done = {}; st.step = {}; st.srs = {}; st.score = {}; st.ex = {}; st.gs = {}; st.xs = {}; st.ls = {}; st.lq = {}; save(); toast('已清空'); } };
+    $('#im').onchange = async e => { try { const o = migrate(JSON.parse(await e.target.files[0].text())); if (!o.srs || !o.done) throw 0; if (!confirm(WA2.sync ? '用备份覆盖当前进度？其他设备也会跟着换成这份备份。' : '用备份覆盖当前进度？')) return; const tag = st.b; st = { ...st, ex: {}, gs: {}, xs: {}, ls: {}, lq: {}, xv: 0, rv: 0, lv: 0, ...o, b: tag }; fixEx(); fixRv(); fixLs(); save(); applySet(); toast('已读取备份'); P.settings(); } catch (x) { toast('这个文件不是进度备份'); } };
+    $('#cl').onclick = () => { if (confirm(WA2.sync ? '清空全部学习进度和复习本？其他设备同步后也会清空，不能撤销。' : '清空全部学习进度和复习本？此操作不能撤销。')) { st.done = {}; st.step = {}; st.srs = {}; st.score = {}; st.ex = {}; st.gs = {}; st.xs = {}; st.ls = {}; st.lq = {}; save(); toast('已清空'); } };
   };
   function route() {
-    const [, p = '', a, b] = location.hash.split('/'); WA2.keys = null; pop.hidden = true; stopAu(); if (synth) synth.cancel();
+    const [, p = '', a, b] = location.hash.split('/'); WA2.keys = null; touched = false; pop.hidden = true; stopAu(); if (synth) synth.cancel();
     $$('[data-nav]').forEach(x => x.classList.toggle('on', x.dataset.nav === (p === 'd' ? '' : p))); (P[p] || P[''])(a, b); scrollTo(0, 0);
   }
   WA2.start = () => { if (!WA2.lessons || !WA2.vocab || !WA2.grammar || !WA2.story || !WA2.ex || !WA2.ls) { app.innerHTML = '<p class="empty">数据没有载入。请确认 data 文件夹和 index.html 在一起。</p>'; return; } fixEx(); fixRv(); fixLs(); applySet(); due(); addEventListener('hashchange', route); route(); };
