@@ -130,3 +130,5 @@ mark.fil{background:var(--ok-soft);color:var(--ok);font-weight:600}
 .fg.flash{max-width:760px}.fg .face{min-height:260px;justify-content:flex-start;cursor:default}.fg .face .big{font-size:30px}.fg #back{width:100%}
 .fg .gr{border:0;padding:0;margin:14px 0 0;text-align:left;border-top:1px solid var(--line);border-radius:0;padding-top:14px}.fg .gr>.row:first-child{display:none}
 .fg .acts{position:sticky;bottom:0;background:var(--bg);padding:10px 0}
+/* 听力 */
+.lsn{text-align:center}.lpl{justify-content:center;margin:10px 0}.lpl .btn{min-width:96px}.lpl .btn.on{outline:2px solid var(--acc);outline-offset:2px}.lsn .jp{font-size:var(--fs);line-height:2;text-align:left;margin-top:8px}
